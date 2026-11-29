@@ -14,7 +14,7 @@ from .study.data_paths import PROJECT_ROOT
 DEFAULT_RATE_CARD_PATH = PROJECT_ROOT / 'configs' / 'sea_rate_cards_2026.json'
 DIRECT_MAIL_MARKETS = ('TH', 'MY', 'VN', 'PH', 'SG')
 PLATFORMS = ('tiktok', 'shopee')
-PRICE_CONFIDENCE_VALUES = ('verified_variant', 'unverified_range', 'simulated_target')
+PRICE_CONFIDENCE_VALUES = ('verified_variant', 'unverified_listing', 'unverified_range', 'simulated_target')
 
 
 def _dec(value: Any, name: str = 'value') -> Decimal:
@@ -625,20 +625,21 @@ def evaluate_cross_border_case(
         trial_inventory_cash_cny = piece_price_cny * Decimal(required_pieces) + wh['batch_domestic_freight_cny']
         markup_ratio = steady['sale_cny'] / goods_per_set_cny if goods_per_set_cny > 0 else Decimal('0')
 
-        # Verdict with strict separation of verified_variant vs unverified_range vs simulated_target
+        # Verdict with strict separation of verified_variant vs unverified_listing/range vs simulated_target
         if auto_risks['aviation_ban_risk']:
             verdict, verdict_label = 'reject_prohibited_shipping', '淘汰(航空禁限运高危品)'
         elif parcel_unit['grade'] == 'D' and not steady['meets_target']:
             verdict, verdict_label = 'reject_bulky_or_loss', '淘汰(重泡货且亏损)'
         elif price_source == 'target_margin_simulated':
             verdict, verdict_label = 'price_simulation', f"建议定价 >= {_fmt_local(recommended_local, currency)} {currency}"
-        elif resolved_confidence == 'unverified_range':
+        elif resolved_confidence in ('unverified_range', 'unverified_listing'):
+            basis_tag = '挂牌区间' if range_raw else '公开挂牌价'
             if steady['meets_target']:
-                verdict, verdict_label = 'verify_variant_price', '待核变体价(按区间试算有空间，缺同规格实测价)'
+                verdict, verdict_label = 'verify_variant_price', f'待核变体价(按{basis_tag}试算有空间，缺同规格实测价)'
             elif steady['profitable'] or waiver['meets_target']:
                 verdict, verdict_label = 'thin_margin_negotiate', '薄利且变体未核(需核实同规格售价并压货价)'
             else:
-                verdict, verdict_label = 'reject_unprofitable', '淘汰(即使按挂牌区间上沿试算仍亏损)'
+                verdict, verdict_label = 'reject_unprofitable', f'淘汰(按{basis_tag}试算仍亏损)'
         elif steady['meets_target'] and parcel_unit['grade'] in ('A', 'B') and not eff_regulated:
             verdict, verdict_label = 'recommended_trial', '优先试卖(常态盈利+轻小件)'
         elif steady['meets_target']:
@@ -681,16 +682,23 @@ def evaluate_cross_border_case(
             loss_reasons.append(
                 f"缺海外同规格实测可购价：当前展示为按 18% 净利率倒推的达标售价 ({_fmt_local(recommended_local, currency)} {currency})，不能直接当盈利依据，需先核实该站是否有卖家在此价格以上持续出单"
             )
-        elif resolved_confidence == 'unverified_range':
-            loss_reasons.append(
-                f"海外挂牌价为未核实变体区间({range_raw or _fmt_local(evaluated_local, currency)})：多变体链接常以配件或小规格挂低价引流，需提取具体目标 SKU 价格"
-            )
+        elif resolved_confidence in ('unverified_range', 'unverified_listing'):
+            if range_raw:
+                loss_reasons.append(
+                    f"海外挂牌价为未核实变体区间({range_raw})：多变体链接常以配件或小规格挂低价引流，需提取具体目标 SKU 价格"
+                )
+            else:
+                loss_reasons.append(
+                    f"海外公开挂牌价({_fmt_local(evaluated_local, currency)} {currency})尚未绑定具体目标变体：需确认该标价对应完整销售套及近期成交"
+                )
 
         if price_source == 'observed_market_price' and not steady['meets_target']:
             gap_local = recommended_local - evaluated_local
-            gap_pct = (gap_local / evaluated_local * Decimal('100')) if evaluated_local > 0 else Decimal('0')
+            below_target_pct = (gap_local / recommended_local * Decimal('100')) if recommended_local > 0 else Decimal('0')
+            hike_pct = (gap_local / evaluated_local * Decimal('100')) if evaluated_local > 0 else Decimal('0')
             loss_reasons.append(
-                f"市场售价低于达标线：实测价 {_fmt_local(evaluated_local, currency)} {currency} 较达标线 {_fmt_local(recommended_local, currency)} {currency} 低 {_fmt(gap_pct, '0.1')}%；若不提价，工厂单价需从 ¥{_fmt(piece_price_cny)} 压至 ¥{_fmt(max_piece_price_cny, rounding=ROUND_FLOOR)}（负数代表白送货也无法覆盖运费与平台抽成）"
+                f"市场售价低于达标线：当前参照价 {_fmt_local(evaluated_local, currency)} {currency} 较达标线 {_fmt_local(recommended_local, currency)} {currency} 低 {_fmt(below_target_pct, '0.1')}%（需提价 +{_fmt(hike_pct, '0.1')}% 才达标）；"
+                f"若不提价，工厂单价需从 ¥{_fmt(piece_price_cny)} 压至 ¥{_fmt(max_piece_price_cny, rounding=ROUND_FLOOR)}（负数代表白送货也无法覆盖运费与平台抽成）"
             )
             if markup_ratio < Decimal('3.8'):
                 loss_reasons.append(

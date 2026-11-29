@@ -26,6 +26,7 @@ from .sea_rates import (
 
 CONFIDENCE_LABELS = {
     'verified_variant': '实测同规格变体价',
+    'unverified_listing': '公开挂牌价(变体未核)',
     'unverified_range': '区间挂牌价(变体未核)',
     'simulated_target': '反推达标售价(缺实测价)',
 }
@@ -271,7 +272,7 @@ def run_quick_screen(
             'supplier_platforms_included': sorted(supplier_platforms_used),
             'supplier_platforms_missing': missing_domestic,
             'verified_variant_price_rows': sum(r['price_confidence'] == 'verified_variant' for r in evaluations),
-            'unverified_range_price_rows': sum(r['price_confidence'] == 'unverified_range' for r in evaluations),
+            'unverified_range_price_rows': sum(r['price_confidence'] in ('unverified_range', 'unverified_listing') for r in evaluations),
             'simulated_target_price_rows': sum(r['price_confidence'] == 'simulated_target' for r in evaluations),
             'explicit_collection_notes': doc.get('collection_status') or [],
             'runtime_diagnostics': diag_summary,
@@ -479,6 +480,11 @@ def export_quick_screen(report: dict[str, Any], out_dir: Path) -> dict[str, Any]
     md = render_markdown_report(report)
     with atomic_text(out_dir / 'quick-screen.md') as handle:
         handle.write(md)
+    diag = report['coverage_audit'].get('runtime_diagnostics') or {}
+    json_file(out_dir / 'diagnostics.json', diag)
+    with atomic_text(out_dir / 'diagnostics.md') as handle:
+        handle.write('# 全链路运行诊断与平台连通性清单\n\n' + render_diagnostics_markdown(diag) + '\n')
+
     return {
         **report['summary'],
         'coverage_audit': {
@@ -492,4 +498,6 @@ def export_quick_screen(report: dict[str, Any], out_dir: Path) -> dict[str, Any]
         'markdown': str((out_dir / 'quick-screen.md').resolve()),
         'csv': str((out_dir / 'quick-screen.csv').resolve()),
         'json': str((out_dir / 'quick-screen.json').resolve()),
+        'diagnostics_markdown': str((out_dir / 'diagnostics.md').resolve()),
+        'diagnostics_json': str((out_dir / 'diagnostics.json').resolve()),
     }

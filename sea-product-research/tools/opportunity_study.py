@@ -285,7 +285,7 @@ def main(argv=None):
     calc.add_argument('--market', choices=ALL_MARKETS, help='指定单一国家（省略则一次横评五国）')
     calc.add_argument('--platform', choices=('tiktok', 'shopee'), help='指定单一平台（省略则同时对比 TikTok 与 Shopee）')
     calc.add_argument('--retail-price', help='当地币种实测竞品售价或区间（省略则自动反推达到目标净利率的最低售价）')
-    calc.add_argument('--price-confidence', choices=('verified_variant', 'unverified_range', 'simulated_target'), help='售价证据可信度')
+    calc.add_argument('--price-confidence', choices=('verified_variant', 'unverified_listing', 'unverified_range', 'simulated_target'), help='售价证据可信度')
     calc.add_argument('--pack-pieces', type=int, default=1, help='每销售套含几个采购件')
     calc.add_argument('--units-per-order', type=int, default=1, help='每笔买家订单平均购买套数')
     calc.add_argument('--moq', type=int, default=10, help='供应商起订件数')
@@ -298,9 +298,9 @@ def main(argv=None):
     calc.add_argument('--rate-cards', type=Path)
     calc.add_argument('--out', type=Path, help='可选保存 JSON 结果路径')
 
-    sup_all = commands.add_parser('search-suppliers', help='国内全网工厂比价（同步抓取 1688 + 百度爱采购[搜好货/慧聪/工厂直供] + 义乌购，输出最低单价榜、低起订榜与连通性报告）')
+    sup_all = commands.add_parser('search-suppliers', help='国内全网工厂比价（直连免代理抓百度爱采购+义乌购 + CDP 1688，自动过滤少件套/配件并输出最低价与低起订榜）')
     sup_all.add_argument('--keyword', nargs='+', required=True, help='1~3 个中文工厂采购关键词')
-    sup_all.add_argument('--out', type=Path, required=True, help='输出比价报告目录（生成 suppliers-comparison.md/.csv/.json）')
+    sup_all.add_argument('--out', type=Path, required=True, help='输出比价报告目录（生成 suppliers-comparison.md/.csv/.json 及 diagnostics.md）')
     sup_all.add_argument('--include-pattern', help='标题必含正则（如 套装|10件）')
     sup_all.add_argument('--exclude-pattern', help='标题排除正则（如 定制专拍|定金）')
     sup_all.add_argument('--max-price', type=float, default=150.0, help='最高合理单价上限 CNY（排除大型机械）')
@@ -310,13 +310,13 @@ def main(argv=None):
     sup_all.add_argument('--port', type=int, default=9222, help='本机 Chrome/Edge CDP 端口')
     sup_all.add_argument('--wait-for-human', type=int, default=90, help='1688 需扫码登录时等待人工操作秒数')
 
-    b2b_search = commands.add_parser('search-baidu-b2b', help='免浏览器免登录检索百度爱采购全国源头工厂报价（聚合搜好货/卓采汇/慧聪/找商网）')
+    b2b_search = commands.add_parser('search-baidu-b2b', help='免代理直连+9222兜底检索百度爱采购全国源头工厂报价（聚合搜好货/卓采汇/慧聪/找商网）')
     b2b_search.add_argument('--keyword', required=True, help='中文采购搜索词')
     b2b_search.add_argument('--page', type=int, default=1)
     b2b_search.add_argument('--limit', type=int, default=25)
     b2b_search.add_argument('--out', type=Path, help='可选输出 JSON 路径')
 
-    yw_search = commands.add_parser('search-yiwugo', help='免浏览器直接检索义乌购工厂货源与起批价（自动获取 CSRF JSON 接口）')
+    yw_search = commands.add_parser('search-yiwugo', help='免代理直连检索义乌购工厂货源与起批价（自动获取 CSRF JSON 接口）')
     yw_search.add_argument('--keyword', required=True, help='中文采购搜索词')
     yw_search.add_argument('--page', type=int, default=1)
     yw_search.add_argument('--limit', type=int, default=20)
@@ -332,10 +332,28 @@ def main(argv=None):
     b_open.add_argument('--headless', action='store_true')
     b_open.add_argument('--url', help='启动时打开的初始网址')
 
-    b_cap = commands.add_parser('browser-capture', help='通过本机 Chrome/Edge CDP 复用单标签页并拦截底层 XHR 提取 Shopee/TikTok/1688 搜索页或详情变体价')
+    node_cmd = commands.add_parser('check-node', help='检测本机 9222 浏览器当前出口代理 IP 所属国家，或提示并等待人工切换到目标东南亚节点')
+    node_cmd.add_argument('--market', choices=(*ALL_MARKETS, 'CN'), help='若指定目标站点（如 TH/MY/PH/SG/VN），自动检测并提示人工切换节点')
+    node_cmd.add_argument('--wait-seconds', type=int, default=120, help='等待人工切换代理节点的最长秒数')
+    node_cmd.add_argument('--port', type=int, default=9222)
+
+    b_batch = commands.add_parser('browser-capture-batch', help='按国家分站集中慢速采集（自动提醒切对应国代理节点、5~7秒拟人间隔、连续流控自动熔断降级）')
+    b_batch.add_argument('--market', choices=(*ALL_MARKETS, 'CN'), required=True, help='本批次目标国家代码（如 TH -> MY -> PH -> SG，或 CN 批量抓 1688 详情）')
+    b_batch.add_argument('--urls', nargs='*', default=[], help='本国待采集的一组详情页或搜索页 URL（一次命令跑完，节省审批配额）')
+    b_batch.add_argument('--tiktok-keywords', nargs='*', default=[], help='本国待搜索的 TikTok 关键词列表（自动支持 /k/ 词条页兜底）')
+    b_batch.add_argument('--shopee-keywords', nargs='*', default=[], help='本国待搜索的 Shopee 关键词列表')
+    b_batch.add_argument('--out', type=Path, required=True, help='本国批次输出目录（生成 batch-summary.md/.json 与各页结果）')
+    b_batch.add_argument('--port', type=int, default=9222)
+    b_batch.add_argument('--wait-for-node', type=int, default=120, help='出口 IP 不在目标国时等待人工切换代理节点的秒数（设 0 不等待）')
+    b_batch.add_argument('--wait-for-human', type=int, default=90, help='遇到登录或滑块时等待人工完成秒数')
+    b_batch.add_argument('--delay-seconds', type=float, default=5.5, help='页面间基准拟人停顿秒数（自动加 ±30%% 随机抖动防流控）')
+    b_batch.add_argument('--circuit-breaker', type=int, default=2, help='同一平台连续受限几次后自动熔断跳过并启用兜底方案')
+    b_batch.add_argument('--max-cards', type=int, default=30)
+
+    b_cap = commands.add_parser('browser-capture', help='通过本机 Chrome/Edge CDP 复用单标签页并拦截底层 XHR 提取单页 Shopee/TikTok/1688 数据')
     b_cap.add_argument('--url', help='直接指定目标页面 URL')
-    b_cap.add_argument('--search-platform', choices=('shopee', 'tiktok', '1688'), help='或按平台+关键词自动拼装搜索 URL')
-    b_cap.add_argument('--market', choices=ALL_MARKETS, help='市场代码（TH/MY/VN/PH/SG）')
+    b_cap.add_argument('--search-platform', choices=('shopee', 'tiktok', 'tiktok_seo', '1688'), help='或按平台+关键词自动拼装搜索 URL')
+    b_cap.add_argument('--market', choices=(*ALL_MARKETS, 'CN'), help='市场代码（TH/MY/VN/PH/SG/CN）')
     b_cap.add_argument('--keyword', help='搜索关键词')
     b_cap.add_argument('--port', type=int, default=9222)
     b_cap.add_argument('--wait-seconds', type=float, default=4.5)
@@ -445,18 +463,41 @@ def main(argv=None):
         elif args.command == 'browser-open':
             from commerce_research.collectors.browser_cdp import ensure_local_browser
             result = ensure_local_browser(port=args.port, browser_executable=args.browser, headless=args.headless, start_url=args.url)
+        elif args.command == 'check-node':
+            from commerce_research.collectors.browser_cdp import detect_browser_exit_country, wait_for_market_node
+            if args.market:
+                result = wait_for_market_node(args.market, port=args.port, wait_seconds=args.wait_seconds)
+            else:
+                result = detect_browser_exit_country(port=args.port)
+        elif args.command == 'browser-capture-batch':
+            from commerce_research.collectors.browser_cdp import capture_market_batch
+            if not (args.urls or args.tiktok_keywords or args.shopee_keywords):
+                raise ValueError('请至少提供 --urls、--tiktok-keywords 或 --shopee-keywords 之一')
+            result = capture_market_batch(
+                market=args.market,
+                urls=args.urls,
+                shopee_keywords=args.shopee_keywords,
+                tiktok_keywords=args.tiktok_keywords,
+                out_dir=data_path(args.out),
+                port=args.port,
+                wait_for_node_seconds=args.wait_for_node,
+                wait_for_human_seconds=args.wait_for_human,
+                delay_seconds=args.delay_seconds,
+                circuit_breaker_limit=args.circuit_breaker,
+                max_cards=args.max_cards,
+            )
         elif args.command == 'browser-capture':
             from commerce_research.collectors.browser_cdp import build_search_url, capture_url_via_cdp
             target_url = args.url
             if not target_url:
                 if not (args.search_platform and args.keyword):
                     raise ValueError('请提供 --url，或同时提供 --search-platform 与 --keyword')
-                if args.search_platform in ('shopee', 'tiktok') and not args.market:
+                if args.search_platform in ('shopee', 'tiktok', 'tiktok_seo') and not args.market:
                     raise ValueError('Shopee/TikTok 搜索需指定 --market (如 TH/MY/VN/PH/SG)')
-                target_url = build_search_url(args.search_platform, args.market or 'TH', args.keyword)
+                target_url = build_search_url(args.search_platform, args.market or 'CN', args.keyword)
             result = capture_url_via_cdp(
                 target_url,
-                market=args.market,
+                market=args.market if args.market != 'CN' else None,
                 port=args.port,
                 wait_seconds=args.wait_seconds,
                 wait_for_human_seconds=args.wait_for_human,
@@ -475,6 +516,8 @@ def main(argv=None):
                 }
                 if result.get('extracted_product'):
                     summary_out['extracted_product'] = result['extracted_product']
+                if result.get('extracted_supplier'):
+                    summary_out['extracted_supplier'] = result['extracted_supplier']
                 if result.get('action_required'):
                     summary_out['action_required'] = result['action_required']
                 result = summary_out

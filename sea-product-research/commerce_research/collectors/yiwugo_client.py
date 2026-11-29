@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 from urllib.parse import quote, urlsplit
-from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener, urlopen
 
 from ..diagnostics import track_platform_call
 
@@ -20,27 +20,45 @@ USER_AGENT = (
 )
 
 
+def _direct_first_openers(cj: http.cookiejar.CookieJar | None = None) -> list[Any]:
+    handlers = [HTTPCookieProcessor(cj)] if cj is not None else []
+    return [
+        build_opener(ProxyHandler({}), *handlers),
+        build_opener(*handlers),
+    ]
+
+
 def canonical_yiwugo_detail(url_or_id: str) -> tuple[str, str]:
     text = str(url_or_id).strip()
     if re.fullmatch(r'\d{5,22}', text):
         return f'https://www.yiwugo.com/product/detail/{text}.html', text
     parsed = urlsplit(text)
-    match = re.fullmatch(r'/product/detail/(\d{5,22})\.html', parsed.path)
-    if parsed.scheme not in ('http', 'https') or parsed.hostname not in ('yiwugo.com', 'www.yiwugo.com') or not match:
+    match = (
+        re.fullmatch(r'/product/detail/(\d{5,22})\.html', parsed.path)
+        or re.fullmatch(r'/products/(\d{5,22})/?', parsed.path)
+    )
+    if parsed.scheme not in ('http', 'https') or parsed.hostname not in ('yiwugo.com', 'www.yiwugo.com', 'wap.yiwugo.com') or not match:
         raise ValueError(f'请提供有效的义乌购商品编号或详情链接：{url_or_id!r}')
     pid = match.group(1)
     return f'https://www.yiwugo.com/product/detail/{pid}.html', pid
 
 
 def _fetch_html(url: str, timeout: int = 20) -> str:
-    req = Request(url, headers={
+    headers = {
         'User-Agent': USER_AGENT,
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-    })
-    with urlopen(req, timeout=timeout) as resp:
-        raw = resp.read(6_000_000)
-    return raw.decode('utf-8', errors='replace')
+    }
+    last_exc: Exception | None = None
+    for opener in _direct_first_openers():
+        try:
+            with opener.open(Request(url, headers=headers), timeout=timeout) as resp:
+                raw = resp.read(6_000_000)
+            return raw.decode('utf-8', errors='replace')
+        except Exception as exc:
+            last_exc = exc
+    assert last_exc is not None
+    raise last_exc
 
 
 def _strip_tags(fragment: str) -> str:
@@ -310,41 +328,53 @@ def search_yiwugo(keyword: str, *, page: int = 1, limit: int = 20) -> dict[str, 
     api_url = f'https://www.yiwugo.com/api/search/s.html?q={quote(keyword)}&cpage={page}'
 
     with track_platform_call('sourcing', 'yiwugo', action='search', url=landing_url, keyword=keyword) as diag:
-        cj = http.cookiejar.CookieJar()
-        opener = build_opener(HTTPCookieProcessor(cj))
-        req_html = Request(landing_url, headers={'User-Agent': USER_AGENT, 'Accept-Language': 'zh-CN,zh;q=0.9'})
-        with opener.open(req_html, timeout=18) as resp:
-            page_html = resp.read(4_000_000).decode('utf-8', errors='replace')
-
         items: list[dict[str, Any]] = []
         total_found = None
-        state_match = re.search(r'window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*;?\s*</script>', page_html, re.S)
-        csrf = None
-        if state_match:
+        last_exc: Exception | None = None
+        for bypass_proxy in (True, False):
+            cj = http.cookiejar.CookieJar()
+            handlers = [HTTPCookieProcessor(cj)]
+            if bypass_proxy:
+                handlers.insert(0, ProxyHandler({}))
+            opener = build_opener(*handlers)
             try:
-                csrf = json.loads(state_match.group(1)).get('csrf')
-            except json.JSONDecodeError:
+                req_html = Request(landing_url, headers={'User-Agent': USER_AGENT, 'Accept-Language': 'zh-CN,zh;q=0.9'})
+                with opener.open(req_html, timeout=18) as resp:
+                    page_html = resp.read(4_000_000).decode('utf-8', errors='replace')
+
+                state_match = re.search(r'window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*;?\s*</script>', page_html, re.S)
                 csrf = None
+                if state_match:
+                    try:
+                        csrf = json.loads(state_match.group(1)).get('csrf')
+                    except json.JSONDecodeError:
+                        csrf = None
 
-        if csrf:
-            req_api = Request(
-                api_url,
-                headers={
-                    'User-Agent': USER_AGENT,
-                    'Referer': landing_url,
-                    'Accept': 'application/json, text/plain, */*',
-                    'x-csrf-token': str(csrf),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-            )
-            with opener.open(req_api, timeout=18) as api_resp:
-                api_payload = json.loads(api_resp.read(4_000_000).decode('utf-8', errors='replace'))
-            content = api_payload.get('content') or {}
-            total_found = content.get('numfound')
-            items = parse_yiwugo_api_prslist(content.get('prslist') or [], keyword=keyword, limit=limit)
+                if csrf:
+                    req_api = Request(
+                        api_url,
+                        headers={
+                            'User-Agent': USER_AGENT,
+                            'Referer': landing_url,
+                            'Accept': 'application/json, text/plain, */*',
+                            'x-csrf-token': str(csrf),
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                    )
+                    with opener.open(req_api, timeout=18) as api_resp:
+                        api_payload = json.loads(api_resp.read(4_000_000).decode('utf-8', errors='replace'))
+                    content = api_payload.get('content') or {}
+                    total_found = content.get('numfound')
+                    items = parse_yiwugo_api_prslist(content.get('prslist') or [], keyword=keyword, limit=limit)
 
-        if not items:
-            items = parse_yiwugo_search_html(page_html, keyword=keyword, limit=limit)
+                if not items:
+                    items = parse_yiwugo_search_html(page_html, keyword=keyword, limit=limit)
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+        if last_exc is not None and not items:
+            raise last_exc
 
         diag['items_count'] = len(items)
         if not items:

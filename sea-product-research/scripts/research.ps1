@@ -6,7 +6,7 @@ $privatePython = Join-Path $data '.venv\Scripts\python.exe'
 $bundlePython = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' } else { '' }
 
 if (-not $args.Count) {
-    'research.ps1 search-suppliers | quick-screen | calc-sku | search-baidu-b2b | search-yiwugo | fetch-yiwugo | browser-open | browser-capture | diagnostics | fetch-fx | discover-skus | inquiry | import | attach | screen | prepare | evaluate | collect-fastmoss | study | access | confirm-quote | setup'
+    'research.ps1 search-suppliers | browser-capture-batch | check-node | quick-screen | calc-sku | search-baidu-b2b | search-yiwugo | fetch-yiwugo | browser-open | browser-capture | diagnostics | fetch-fx | discover-skus | inquiry | import | attach | screen | prepare | evaluate | collect-fastmoss | study | access | confirm-quote | setup'
     exit 0
 }
 $action = [string]$args[0]

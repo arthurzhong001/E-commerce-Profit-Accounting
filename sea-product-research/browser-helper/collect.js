@@ -39,26 +39,36 @@ function collectPage(task, expectedUrl) {
   }
 
   const blocked = gate();
-  if (!task) return {url: blocked ? originPath : url, reason: blocked};
-  if (url !== expectedUrl && !blocked) return {page_changed: true};
+  if (!task) return {url: blocked ? originPath : url, title: document.title.slice(0, 200), reason: blocked};
+  if (url !== expectedUrl && !blocked) return {page_changed: true, observed_url: url};
   const capture = {
     schema_version: 'normal-browser-capture-v1',
     captured_at: new Date().toISOString(),
     url: blocked ? originPath : url,
-    status: blocked || tiktokFailure(task) || 'ok',
+    page_title: document.title.slice(0, 200),
+    status: 'ok',
   };
+  const ttFail = !blocked ? tiktokFailure(task, capture) : null;
+  capture.status = blocked || ttFail || 'ok';
   if (capture.status !== 'ok') {
     capture.url = originPath;
     return capture;
   }
 
-  function tiktokFailure(task){
+  function tiktokFailure(task, out){
     if(task.platform!=='tiktok')return null;
-    const requested=new URL(task.url||location.href).pathname.match(/^\/(th|my|vn|ph|sg|id)(?:\/|$)/i)?.[1]?.toLowerCase();
-    const actual=location.pathname.match(/^\/(th|my|vn|ph|sg|id)(?:\/|$)/i)?.[1]?.toLowerCase();
-    if(requested&&actual&&requested!==actual)return 'market_mismatch';
+    const requested=new URL(task.url||location.href).pathname.match(/^\/([a-z]{2})(?:\/|$)/i)?.[1]?.toLowerCase();
+    const actual=location.pathname.match(/^\/([a-z]{2})(?:\/|$)/i)?.[1]?.toLowerCase();
+    const enterMethod=new URL(location.href).searchParams.get('enter_method');
+    if(requested&&actual&&requested!==actual){
+      if(out)out.observed_region=actual.toUpperCase();
+      return 'region_ip_mismatch';
+    }
+    if(enterMethod==='region_not_match'){
+      if(out&&actual)out.observed_region=actual.toUpperCase();
+      return task.kind==='detail'?'product_unavailable_in_market':'region_ip_mismatch';
+    }
     if(task.kind!=='detail')return null;
-    if(new URL(location.href).searchParams.get('enter_method')==='region_not_match')return 'product_unavailable_in_market';
     const notice=[...document.querySelectorAll('h1,h2,[role=alert],[role=dialog]')].map(text).join(' ');
     if(/此国家或地区未提供的商品|此商品在你的国家或地区不可用|product is not available in your country or region|สินค้านี้ไม่พร้อมจำหน่ายในประเทศหรือภูมิภาค|sản phẩm này không có sẵn/i.test(notice)){
       return 'product_unavailable_in_market';
@@ -67,7 +77,11 @@ function collectPage(task, expectedUrl) {
   }
   function publicProduct(url,platform){try{const u=new URL(url,location.href);if(u.protocol!=='https:'&&!(platform==='1688'&&u.protocol==='http:'))return null;
     if(platform==='shopee'&&shopeeHosts.includes(u.hostname)&&u.hostname===location.hostname){const m=u.pathname.match(/\/product\/(\d+)\/(\d+)/)||u.pathname.match(/-i\.(\d+)\.(\d+)$/);if(m)return u.origin+'/product/'+m[1]+'/'+m[2];}
-    if(platform==='tiktok'&&u.hostname==='shop.tiktok.com'){const m=u.pathname.match(/^\/(th|my|vn|ph|sg|id)\/pdp\/(?:[^/]+\/)?(\d{15,21})\/?$/);const current=location.pathname.match(/^\/(th|my|vn|ph|sg|id)\//);if(m&&current&&m[1]===current[1])return u.origin+'/'+m[1]+'/pdp/'+m[2];}
+    if(platform==='tiktok'&&u.hostname==='shop.tiktok.com'){
+      const m=u.pathname.match(/^\/(th|my|vn|ph|sg|id)\/pdp\/(?:[^/]+\/|[^/]*-)?(\d{15,21})\/?$/i);
+      const current=location.pathname.match(/^\/(th|my|vn|ph|sg|id)(?:\/|$)/i);
+      if(m&&current&&m[1].toLowerCase()===current[1].toLowerCase())return u.origin+'/'+m[1].toLowerCase()+'/pdp/'+m[2];
+    }
     if(platform==='1688'&&u.hostname==='detail.1688.com'&&/^\/offer\/\d+\.html$/.test(u.pathname))return 'https://detail.1688.com'+u.pathname;
   }catch{}return null;}
   function sold(s){
@@ -77,31 +91,53 @@ function collectPage(task, expectedUrl) {
     return {raw:m[1].replace(/\s+/g,''),phrase:m[0],period};
   }
   function boundedTikTokResults(task){
-    const heading=[...document.querySelectorAll('h1,h2,[role=heading]')].find(n=>text(n).includes(task.context.keyword)&&/搜索结果|search results|ผลการค้นหา|hasil pencarian|hasil carian|mga resulta/i.test(text(n)));
-    if(!heading)return null;
-    const end=[...document.querySelectorAll('p,span,div,h2')].find(n=>/^(No more products|没有更多商品|相关类目|Related categories|Recommended for you|为你推荐|推荐商品|สินค้าที่คุณอาจสนใจ)$/i.test(text(n))&&(heading.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING));
-    if(!end)return null;
-    const range=document.createRange();range.setStartAfter(heading);range.setEndBefore(end);
-    const root=range.commonAncestorContainer.nodeType===Node.ELEMENT_NODE?range.commonAncestorContainer:range.commonAncestorContainer.parentElement;
-    return {root,range,basis:{type:'search_heading_to_end_marker',heading:text(heading),end_marker:text(end)}};
+    const kw=(task.context.keyword||'').toLowerCase();
+    const heading=[...document.querySelectorAll('h1,h2,[role=heading]')].find(n=>(!kw||text(n).toLowerCase().includes(kw))&&/搜索结果|search results|ผลการค้นหา|hasil pencarian|hasil carian|mga resulta/i.test(text(n)));
+    const end=[...document.querySelectorAll('p,span,div,h2')].find(n=>/^(No more products|没有更多商品|相关类目|Related categories|Recommended for you|为你推荐|推荐商品|สินค้าที่คุณอาจสนใจ)$/i.test(text(n))&&(!heading||(heading.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING)));
+    if(heading){
+      const range=document.createRange();
+      range.setStartAfter(heading);
+      if(end)range.setEndBefore(end);
+      else if(document.body.lastChild)range.setEndAfter(document.body.lastChild);
+      const root=range.commonAncestorContainer.nodeType===Node.ELEMENT_NODE?range.commonAncestorContainer:range.commonAncestorContainer.parentElement;
+      return {root,range,basis:{type:end?'search_heading_to_end_marker':'search_heading_open_ended',heading:text(heading),end_marker:end?text(end):null}};
+    }
+    const fallbackRoot=document.querySelector('main')||document.body;
+    if(fallbackRoot&&fallbackRoot.querySelector('a[href*="/pdp/"]')){
+      return {root:fallbackRoot,range:null,basis:{type:'tiktok_main_pdp_links'}};
+    }
+    return null;
   }
   function cards(task){
-    const context=task.context;let root=null,bounds=null;
+    const context=task.context;let root=null,bounds=null,relaxedSupplier=false;
     const limit = Math.min(context.max_cards || 60, 200);
-    if(task.kind==='supplier_search')root=document.querySelector('[class*="resultWrap--"] [class*="offerList--"]');
+    if(task.kind==='supplier_search'){
+      root=document.querySelector('[class*="resultWrap--"] [class*="offerList--"]');
+      if(!root){
+        root=document.querySelector('[class*="offerList"],[class*="offer-list"],[class*="feeds-wrapper"],#sm-offer-list,main')||document.body;
+        relaxedSupplier=true;
+      }
+    }
     else for(const selector of context.container_selectors||[]){root=document.querySelector(selector);if(root)break;}
     if(!root&&task.platform==='tiktok'){bounds=boundedTikTokResults(task);root=bounds?.root;}
     if(!root)return [];
     const result=[],seen=new Set();
     for(const a of root.querySelectorAll('a[href]')){
-      if(bounds&&!bounds.range.intersectsNode(a))continue;
+      if(bounds?.range&&!bounds.range.intersectsNode(a))continue;
       const url=publicProduct(a.href,task.platform);if(!url||seen.has(url))continue;
       let node=a;
       if(task.kind==='supplier_search'){
-        if(![...a.classList].some(c=>c.startsWith('offerCard--')))continue;
-        const image=a.querySelector('img');
+        if(!relaxedSupplier&&![...a.classList].some(c=>c.startsWith('offerCard--')))continue;
+        if(relaxedSupplier){
+          for(let cand=a,d=0;cand&&root.contains(cand)&&d<6;cand=cand.parentElement,d++){
+            const offers=new Set([...cand.querySelectorAll('a[href]')].map(x=>publicProduct(x.href,'1688')).filter(Boolean));
+            if(offers.size>1)break;
+            if(cand.querySelector('img')&&offers.size===1)node=cand;
+          }
+        }
+        const image=node.querySelector('img');
         if(!image||![image.currentSrc,image.src,image.dataset.src].some(src=>{
-          try{const u=new URL(src,location.href);return u.hostname.endsWith('.alicdn.com')&&u.pathname.includes('/img/ibank/');}catch{return false;}
+          try{const u=new URL(src,location.href);return u.hostname.endsWith('.alicdn.com');}catch{return false;}
         }))continue;
       }
       else node=a.closest('.shopee-search-item-result__item,[data-testid*="product-card"],[data-e2e*="product-card"],[class*="ProductCard"]')||a;
@@ -127,14 +163,14 @@ function collectPage(task, expectedUrl) {
       const count=sold(s);
       result.push({url,title:listingTitle.slice(0,500),image_url:img?.currentSrc||img?.src||null,position:result.length+1,card_text:s,
         is_ad:markedAd,ad_basis:'scoped_rendered_card_ad_label',
-        sold_raw:count.raw,sold_phrase:count.phrase,sold_period:count.period,scope_basis:bounds?.basis||{type:'configured_search_container'},
+        sold_raw:count.raw,sold_phrase:count.phrase,sold_period:count.period,scope_basis:bounds?.basis||{type:relaxedSupplier?'fallback_supplier_container':'configured_search_container'},
         price_raw:(s.match(/(?:S\$|฿|¥|￥|₱|RM|Rp|₫)\s*[\d,.]+(?:\s*\.\s*\d+)?|[\d,.]+\s*₫/i)||[])[0]?.replace(/\s/g,'')||null});
       if(result.length>=limit)break;
     }
     return result;
   }
   function tiktokProduct() {
-    const id = page.pathname.match(/\/pdp\/(?:[^/]+\/)?(\d{15,21})\/?$/)?.[1];
+    const id = page.pathname.match(/\/pdp\/(?:[^/]+\/|[^/]*-)?(\d{15,21})\/?$/i)?.[1];
     const script = document.getElementById('__MODERN_ROUTER_DATA__');
     const empty = {product_html: '', images: []};
     if (!id || !script || script.textContent.length > 8_000_000) return empty;
@@ -615,9 +651,39 @@ function collectPage(task, expectedUrl) {
     capture.factory_links = [...new Set([...document.querySelectorAll('a[href]')]
       .filter(link => /验厂报告|工厂档案|实力档案|公司档案/.test(text(link)))
       .map(link => public1688Page(link.href)).filter(Boolean))].slice(0, 2);
+    const topText = text(document.querySelector('[class*="od-pc-offer-price"],[class*="step-price"],[class*="price-box"],main') || document.body).slice(0, 5000);
+    const ladder = [];
+    const seenTier = new Set();
+    for (const node of document.querySelectorAll('[class*="price-item"],[class*="step-price-item"],[class*="price-column"],tr,div')) {
+      const t = text(node).replace(/\s+/g, ' ');
+      if (t.length > 120) continue;
+      const pm = t.match(/[¥￥]\s*(\d+(?:\.\d{1,2})?)/);
+      const qm = t.match(/(?:[≥>=]+\s*(\d+)|(\d+)\s*(?:-\s*\d+\s*)?[个件套包双只把片盒副条]\s*起批|(\d+)\s*[个件套包双只把片盒副条]及以上)/);
+      const qty = Number(qm?.[1] || qm?.[2] || qm?.[3] || 0);
+      if (pm && qty > 0 && Number(pm[1]) > 0) {
+        const key = qty + ':' + pm[1];
+        if (!seenTier.has(key)) { seenTier.add(key); ladder.push({min_qty: qty, price_cny: pm[1]}); }
+      }
+      if (ladder.length >= 8) break;
+    }
+    const moqMatch = topText.match(/(\d+)\s*([个件套包双只把片盒副条])\s*起批/);
+    const topPriceMatch = topText.match(/[¥￥]\s*(\d+(?:\.\d{1,2})?)/);
+    const specCombined = capture.spec_sections.map(s => s.text).join('\n');
+    const kgMatch = specCombined.match(/(?:单件重量|跨境包裹重量|单位重量|毛重|重量)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*kg/i);
+    const gMatch = specCombined.match(/(?:单件重量|跨境包裹重量|单位重量|毛重|净重|重量)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:g|克)\b/i);
+    const dimMatch = specCombined.match(/(\d+(?:\.\d+)?)\s*(?:cm)?\s*[*xX×]\s*(\d+(?:\.\d+)?)\s*(?:cm)?\s*[*xX×]\s*(\d+(?:\.\d+)?)\s*cm/i);
+    capture.supplier_overview = {
+      headline_price_cny: topPriceMatch ? topPriceMatch[1] : null,
+      moq_pieces: moqMatch ? Number(moqMatch[1]) : (ladder[0]?.min_qty || null),
+      moq_unit: moqMatch ? moqMatch[2] : null,
+      ladder_prices: ladder.sort((a, b) => a.min_qty - b.min_qty),
+      supports_dropship: /一件代发|代发包邮|分销代发/.test(topText),
+      packed_weight_g: kgMatch ? Math.round(Number(kgMatch[1]) * 1000) : (gMatch ? Math.round(Number(gMatch[1])) : null),
+      dimensions_cm: dimMatch ? [Number(dimMatch[1]), Number(dimMatch[2]), Number(dimMatch[3])] : null,
+    };
     capture.supplier_diagnostics = {
       inline_snapshot_status: inline.status, inline_model_count: inline.records.length, visible_sku_count: capture.supplier_dom.sku_rows.length,
-      visible_color_order_count: colorOrders.length,
+      visible_color_order_count: colorOrders.length, ladder_tier_count: ladder.length,
       inline_rows_truncated: Boolean(inline.truncated), visible_rows_truncated: visible.truncated,
     };
   } else if (task.kind === 'factory') {

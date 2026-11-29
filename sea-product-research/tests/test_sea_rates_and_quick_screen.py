@@ -402,6 +402,99 @@ class QuickScreenAndCollectorsTests(unittest.TestCase):
         task, mkt = infer_capture_task(url)
         self.assertEqual((task['platform'], task['kind'], mkt), ('shopee', 'search', 'VN'))
 
+        tt_seo_url = build_search_url('tiktok_seo', 'SG', 'Comb Hair Brush Set')
+        self.assertEqual(tt_seo_url, 'https://shop.tiktok.com/sg/k/comb-hair-brush-set')
+        seo_task, seo_mkt = infer_capture_task(tt_seo_url)
+        self.assertEqual((seo_task['platform'], seo_task['kind'], seo_mkt), ('tiktok', 'search', 'SG'))
+
+    def test_round3_pack_mismatch_isolation_1688_single_spec_and_market_batch_circuit_breaker(self):
+        from commerce_research.collectors.browser_cdp import _extract_1688_supplier_summary, capture_market_batch
+        from commerce_research.collectors.yiwugo_client import canonical_yiwugo_detail
+
+        canon_url, pid = canonical_yiwugo_detail('https://wap.yiwugo.com/products/934440137')
+        self.assertEqual((canon_url, pid), ('https://www.yiwugo.com/product/detail/934440137.html', '934440137'))
+
+        # 1. Pack mismatch: searching '10件套' isolates '3件套' so 3pcs price never wins 10pcs lowest rank
+        fake_yw = {
+            'items': [
+                {'platform': 'yiwugo', 'source_channel': '义乌购', 'offer_id': 'y1', 'url': 'https://www.yiwugo.com/product/detail/10001.html', 'title': '美发造型梳3件套', 'price_cny': '1.80', 'unit': '套', 'moq': 20, 'supplier_province': '浙江省'},
+                {'platform': 'yiwugo', 'source_channel': '义乌购', 'offer_id': 'y2', 'url': 'https://www.yiwugo.com/product/detail/10002.html', 'title': '美发造型梳10件套完整版', 'price_cny': '3.50', 'unit': '套', 'moq': 10, 'supplier_province': '浙江省'},
+            ]
+        }
+        with patch('commerce_research.collectors.supplier_aggregator.search_yiwugo', return_value=fake_yw), \
+             patch('commerce_research.collectors.supplier_aggregator.search_baidu_b2b', return_value={'items': []}):
+            agg = search_all_suppliers('美发造型梳10件套', include_1688=False, enrich_yiwugo_top=0)
+        self.assertEqual(agg['summary']['lowest_credible_unit_price_cny'], '3.50')
+        self.assertEqual(len(agg['suspect_bait_offers']), 1)
+        self.assertIn('件数规格不符', agg['suspect_bait_offers'][0]['price_warning'])
+
+        # 2. 1688 single-spec wholesale ladder + MOQ + weight/dims extractor
+        single_spec_cap = {
+            'supplier_models': [],
+            'supplier_dom': {'title': '拼布包边器四规格一套 - 阿里巴巴', 'sku_rows': [], 'unbound_order_rows': []},
+            'supplier_overview': {
+                'headline_price_cny': '10.00',
+                'moq_pieces': 2,
+                'ladder_prices': [{'min_qty': 2, 'price_cny': '10.00'}, {'min_qty': 50, 'price_cny': '8.80'}],
+                'supports_dropship': True,
+                'packed_weight_g': 120,
+                'dimensions_cm': [14, 10, 3],
+            },
+            'factory': {'legal_name': '义乌市鸿统日用品厂', 'business_mode': '生产加工'},
+        }
+        sup_sum = _extract_1688_supplier_summary(single_spec_cap, 'https://detail.1688.com/offer/736582088953.html')
+        self.assertEqual(sup_sum['price_min_cny'], '10.00')
+        self.assertEqual(sup_sum['moq_pieces'], 2)
+        self.assertTrue(sup_sum['supports_dropship'])
+        self.assertEqual(sup_sum['packed_weight_g'], 120)
+
+        # 3. Country batch: US exit IP pre-trips TikTok, and 2 consecutive Shopee blocks trip Shopee circuit breaker (skipping 3rd URL)
+        fake_node = {'matched': False, 'target_market': 'TH', 'observed_country': 'US', 'waited_seconds': 0.0}
+        fake_block = {'status': 'platform_access_unavailable', 'platform': 'shopee', 'market': 'TH', 'capture': {}, 'action_required': '流控'}
+        with TemporaryDirectory() as tmp, \
+             patch('commerce_research.collectors.browser_cdp.ensure_local_browser', return_value={'status': 'attached_existing'}), \
+             patch('commerce_research.collectors.browser_cdp.wait_for_market_node', return_value=fake_node), \
+             patch('commerce_research.collectors.browser_cdp.capture_url_via_cdp', return_value=fake_block) as mock_cap:
+            batch_res = capture_market_batch(
+                market='TH',
+                tiktok_keywords=['headphone hanger'],
+                urls=[
+                    'https://shopee.co.th/product/1/101',
+                    'https://shopee.co.th/product/2/102',
+                    'https://shopee.co.th/product/3/103',
+                ],
+                out_dir=Path(tmp) / 'th-batch',
+                delay_seconds=0,
+                circuit_breaker_limit=2,
+            )
+            # TikTok skipped immediately due to US node (0 calls), Shopee called 2 times then tripped before 3rd URL!
+            self.assertEqual(mock_cap.call_count, 2)
+            self.assertEqual(batch_res['skipped_by_circuit_breaker'], 2)
+            self.assertTrue((Path(tmp) / 'th-batch' / 'batch-summary.md').is_file())
+
+        # 4. Percentage denominator fix (<100%) and automatic diagnostics.md export in quick-screen
+        loss_case = evaluate_cross_border_case(
+            market='PH',
+            platform='shopee',
+            product_name='无电美发造型梳10件套',
+            supplier_piece_price_cny='3.50',
+            weight_g=150,
+            retail_price_local='99',
+            price_confidence='unverified_listing',
+        )
+        gap_reason = next(r for r in loss_case['loss_reasons'] if '市场售价低于达标线' in r)
+        self.assertIn('需提价 +', gap_reason)
+        # Ensure below-target percentage is mathematically < 100%
+        self.assertNotIn('低 2', gap_reason)
+
+        with TemporaryDirectory() as tmp:
+            out_qs = Path(tmp) / 'qs'
+            rep = run_quick_screen(PROJECT / 'examples' / 'quick-screen-lightweight-demo.json')
+            exp = export_quick_screen(rep, out_qs)
+            self.assertTrue(Path(exp['diagnostics_markdown']).is_file())
+            self.assertTrue(Path(exp['diagnostics_json']).is_file())
+
 
 if __name__ == '__main__':
     unittest.main()
+

@@ -1,76 +1,73 @@
-# 运行环境、多平台采集与 CLI 命令速查手册
+# 运行环境、分国节点顺序采集与 CLI 命令速查手册
 
 ## 1. 目录与环境约定
 
 - 代码目录：`sea-product-research/`（纯 Python 3.10+ 标准库实现，**零 `pip` 第三方依赖**，Windows / macOS / Linux 开箱即跑）。
-- 默认数据与日志目录：同级 `sea-product-research-data/`（自动创建；运行诊断日志自动写入 `sea-product-research-data/logs/agent-runs.jsonl`）。
-- 自定义 Python 解释器：若机器有多个 Python，可设置环境变量 `SEA_RESEARCH_PYTHON`；Windows 下 `scripts\research.ps1` 与 `scripts\research.cmd` 会自动探测 `py -3`、`python` 及 Codex 内置 Python。
+- 默认数据与日志目录：同级 `sea-product-research-data/`（自动创建；运行诊断日志自动写入 `sea-product-research-data/logs/agent-runs.jsonl`，并在每次跑 `quick-screen` / `search-suppliers` 时自动导出 `diagnostics.md` 与 `diagnostics.json`）。
+- 国内直连防 `403`：百度爱采购与义乌购采集器已内置 `ProxyHandler({})` 绕过系统代理 + 9222 浏览器兜底，即使 Windows 开着海外代理也不会触发百度 `403`。
 
 ---
 
-## 2. 核心命令一览（以 Windows PowerShell 为例）
+## 2. 标准推荐执行命令流（以 Windows PowerShell 为例）
 
-在仓库根目录执行时加前缀 `.\sea-product-research\`：
-
-### A. 国内全网源头工厂比价（找最低进货价 & 最低起订量）
-
-1. **一键横扫 1688 + 百度爱采购（搜好货/卓采汇/慧聪/工厂直供）+ 义乌购**：
-   ```powershell
-   .\sea-product-research\scripts\research.ps1 search-suppliers `
-     --keyword "蓬松美发梳套装" "造型梳发夹套装" `
-     --include-pattern "梳" `
-     --out sourcing/hair-comb-compare
-   ```
-   - 输出：`suppliers-comparison.md`（含各渠道连通性表、全网最低单价榜、小资金最低起批金榜、疑似配件引流低价隔离区）、`suppliers-comparison.csv`、`suppliers-comparison.json`。
-   - 若当前环境无桌面浏览器，可加 `--skip-1688` 先跑免登录的**百度爱采购 + 义乌购**双渠道比价。
-
-2. **单独调用百度爱采购或义乌购免浏览器接口**：
-   ```powershell
-   .\sea-product-research\scripts\research.ps1 search-baidu-b2b --keyword "不锈钢宠物指甲剪" --limit 25 --out sourcing/b2b-clipper.json
-   .\sea-product-research\scripts\research.ps1 search-yiwugo --keyword "宠物指甲剪" --limit 20 --out sourcing/yiwugo-clipper.json
-   .\sea-product-research\scripts\research.ps1 fetch-yiwugo --target https://www.yiwugo.com/product/detail/987508422.html --out sourcing/yiwugo-987508422.json
-   ```
-
-### B. 本机 Chrome / Edge 持久化采集（支持底层 XHR 变体直提与人工验证等待）
+### 阶段 A：启动持久化浏览器 + 国内全网源头厂比价（无需切海外节点）
 
 ```powershell
-# 1) 启动或附着本机持久化研究浏览器（默认端口 9222，建议首次先手动扫码登录 1688 与目标站点）
+# 1) 启动本机持久化研究浏览器（首次扫码登录一次 1688，后续持久复用）
 .\sea-product-research\scripts\research.ps1 browser-open --port 9222
 
-# 2) 采集 Shopee / TikTok / 1688 搜索页或详情页（自动复用单标签页并拦截底层 XHR JSON）
-.\sea-product-research\scripts\research.ps1 browser-capture --search-platform tiktok --market SG --keyword "hair styling comb set" --out captures/tiktok-sg-comb.json
-.\sea-product-research\scripts\research.ps1 browser-capture --url "https://shopee.sg/product/270410948/26300113608" --wait-for-human 90 --out captures/shopee-sg-pdp.json
-.\sea-product-research\scripts\research.ps1 browser-capture --search-platform 1688 --keyword "美发造型梳套装" --wait-for-human 90 --out captures/1688-comb.json
+# 2) 国内三大货源池（1688 + 百度爱采购[搜好货/慧聪/工厂直供] + 义乌购）同步比价，自动剔除少件套与单件配件
+.\sea-product-research\scripts\research.ps1 search-suppliers `
+  --keyword "桌夹式铝合金耳机挂架" "桌面金属耳机架" `
+  --out sourcing/clamp-hanger
+
+# 3) 一次性批量提取所有入选 1688 详情页（读取单规格阶梯价、真实起订量、代发标识、单件包重与三边尺寸）
+.\sea-product-research\scripts\research.ps1 browser-capture-batch `
+  --market CN `
+  --urls "https://detail.1688.com/offer/828474800640.html" "https://detail.1688.com/offer/736582088953.html" `
+  --out captures/cn-1688
 ```
-- **详情页变体直出**：Shopee 与 TikTok 详情页采集成功后，返回 JSON 顶层直接包含 `extracted_product.variants`（每个变体的 `sku_id`、`name`、`price_local`、`stock`、`in_stock`），无需手工翻 HTML。
-- **人机验证等待**：遇到登录框或人机滑块时，`browser-capture` 会自动置顶浏览器窗口并静默轮询最多 `--wait-for-human 90` 秒供用户手动滑块或扫码，通过后自动继续采集。
 
-### C. 全链路五国双平台算账与诊断排查
+### 阶段 B：海外按国家顺序「逐站提醒切节点 → 单国一次抓完 → 失败自动熔断进下一国」
 
-1. **批量核利、公式拆解与死因归因报告（`quick-screen`）**：
-   ```powershell
-   .\sea-product-research\scripts\research.ps1 quick-screen `
-     --input sea-product-research/examples/quick-screen-lightweight-demo.json `
-     --live-fx --simulate-missing --out reports/demo-screen
-   ```
-   生成的 `quick-screen.md` 包含：
-   - 第一节：**各平台采集覆盖与异常情况清单**（自动汇总哪些平台抓通、哪些未覆盖或被拦截）；
-   - 第二节：**五国×双平台核算排名总表**（标注售价可信度：实测变体价 / 区间待核价 / 反推达标价）；
-   - 第三节：**逐款三步计算公式明细与亏损/暂缓核心原因归因**。
+切忌多国链接混刷！按 **泰国 `TH` → 马来西亚 `MY` → 菲律宾 `PH` → 新加坡 `SG`** 顺序，一国一条批量命令跑完：
 
-2. **免建文件命令行单品速算（`calc-sku`）**：
-   ```powershell
-   .\sea-product-research\scripts\research.ps1 calc-sku --name "无电美发造型梳10件套" --cost-cny 3.20 --weight-g 110 --dims 22x12x2.5 --market SG --platform tiktok --retail-price 6.70
-   ```
+```powershell
+# 单独检测或等待人工切换节点（可选，browser-capture-batch 已自动内置该步骤）
+.\sea-product-research\scripts\research.ps1 check-node --market TH --wait-seconds 120
 
-3. **查看平台运行诊断与异常排查日志（`diagnostics`）**：
-   ```powershell
-   .\sea-product-research\scripts\research.ps1 diagnostics --since-minutes 180
-   ```
+# 第 1 站：集中抓泰国 TH（若当前非泰国 IP 会自动提醒人工切泰国节点，就绪后按 ~5.5s 拟人间隔慢速抓完；若连续 2 次流控则自动熔断跳过）
+.\sea-product-research\scripts\research.ps1 browser-capture-batch `
+  --market TH `
+  --tiktok-keywords "headphone desk clamp hanger" "bias tape maker 4pcs" `
+  --shopee-keywords "headphone desk clamp hanger" "bias tape maker 4pcs" `
+  --urls "https://shopee.co.th/product/474645430/13196567493" `
+  --wait-for-node 120 --delay-seconds 5.5 --circuit-breaker 2 `
+  --out captures/TH
 
----
+# 第 2 站：集中抓马来西亚 MY（提醒切马来节点 -> 一次抓完马来全部任务）
+.\sea-product-research\scripts\research.ps1 browser-capture-batch `
+  --market MY `
+  --tiktok-keywords "headphone desk clamp hanger" "bias tape maker 4pcs" `
+  --urls "https://shopee.com.my/product/230109821/10109432520" `
+  --wait-for-node 120 --delay-seconds 5.5 --circuit-breaker 2 `
+  --out captures/MY
 
-## 3. 费率与税制配置维护
+# 第 3 站：菲律宾 PH -> 第 4 站：新加坡 SG（以此类推）
+```
 
-默认费率、跨境物流首重续重藏价表、各国进口税规则（含 SG 9% OVR GST / MY 10% LVG 买家结账另收口径、TH 10%关税+7%VAT清关代扣口径）位于：
-`sea-product-research/configs/sea_rate_cards_2026.json`
+> **中途节点不稳/报错时的兜底机制**：
+> - 若某国节点连不上，等待超时或连续 2 次触发流控后，命令会自动写入 `batch-summary.md` 并正常退出（不会卡死）。
+> - 对熔断未取到变体的渠道，既可用公开标价填入 `quick-screen`（设 `"price_confidence": "unverified_listing"`），也可导入 Shopdora / Kalodata CSV（`import --source shopdora|kalodata ...`），随后继续下一个国家。
+
+### 阶段 C：全链路核利、逐项公式拆解与诊断自动导出
+
+```powershell
+.\sea-product-research\scripts\research.ps1 quick-screen `
+  --input my-candidates.json --live-fx --simulate-missing --out reports/round-03
+```
+输出目录内一次性生成 5 个文件：
+- `quick-screen.md`（平台覆盖清单 + 排名总表 + 逐款三步计算公式 + 亏损/暂缓原因归因）
+- `quick-screen.csv`（Excel 可直接打开的全字段明细表）
+- `quick-screen.json`（完整结构化数据）
+- `diagnostics.md` & `diagnostics.json`（自动导出的正式平台运行诊断清单，无需再单独跑 `diagnostics` 命令）
