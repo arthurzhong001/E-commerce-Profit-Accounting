@@ -1,0 +1,134 @@
+{
+  "schema_version": "quick-screen-v1",
+  "settings": {
+    "target_net_margin": "0.18",
+    "min_profit_cny": "3.00",
+    "preferred_warehouse": "auto",
+    "simulate_missing_markets": false
+  },
+  "candidates": [
+    {
+      "id": "pet-nail-clipper-pro",
+      "name": "不锈钢防飞溅宠物指甲剪(带锉刀)",
+      "category": "general",
+      "weight_g": 88,
+      "dimensions_cm": [15, 8, 2.2],
+      "pieces_per_selling_unit": 1,
+      "selling_units_per_order": 1,
+      "suppliers": [
+        {
+          "id": "yiwugo-factory",
+          "name": "义乌宠物用品源头厂",
+          "platform": "yiwugo",
+          "url": "https://www.yiwugo.com/product/detail/990100101.html",
+          "piece_price_cny": "3.90",
+          "moq_pieces": 20,
+          "province": "浙江省"
+        },
+        {
+          "id": "1688-yangjiang",
+          "name": "阳江五金剪刀工厂店",
+          "platform": "1688",
+          "url": "https://detail.1688.com/offer/770100202.html",
+          "piece_price_cny": "3.60",
+          "moq_pieces": 30,
+          "province": "广东省"
+        }
+      ],
+      "market_prices": {
+        "PH": {
+          "tiktok": {"retail_price_local": "189", "sales_note": "近30天多店动销 800+ 件"},
+          "shopee": {"retail_price_local": "179", "sales_note": "自然搜索前排有跨境店出单"}
+        },
+        "MY": {
+          "tiktok": {"retail_price_local": "16.90", "sales_note": "视频带货冲动消费高频品"},
+          "shopee": {"retail_price_local": "16.50", "sales_note": "中英文详情易转化"}
+        },
+        "SG": {
+          "tiktok": {"retail_price_local": "8.90", "sales_note": "高客单养宠人群，退货率极低"}
+        },
+        "TH": {
+          "tiktok": {"retail_price_local": "109", "sales_note": "泰国养宠大盘高，注意含税定价"}
+        },
+        "VN": {
+          "tiktok": {"retail_price_local": "89000", "sales_note": "陆运时效快，留意20%平台费率"}
+        }
+      }
+    },
+    {
+      "id": "car-vent-phone-mount",
+      "name": "车载出风口重力手机支架(免粘贴)",
+      "category": "general",
+      "weight_g": 105,
+      "dimensions_cm": [12, 9, 5],
+      "pieces_per_selling_unit": 1,
+      "selling_units_per_order": 1,
+      "suppliers": [
+        {
+          "id": "1688-shenzhen-mold",
+          "name": "深圳私模车载支架厂",
+          "platform": "1688",
+          "url": "https://detail.1688.com/offer/770200303.html",
+          "piece_price_cny": "4.20",
+          "moq_pieces": 20,
+          "province": "广东省"
+        }
+      ],
+      "market_prices": {
+        "PH": {"tiktok": "219", "shopee": "209"},
+        "MY": {"tiktok": "19.90", "shopee": "19.90"},
+        "TH": {"tiktok": "129", "shopee": "129"}
+      }
+    },
+    {
+      "id": "magnetic-cable-clips-3pack",
+      "name": "磁吸桌面理线器(3个装组合卖)",
+      "category": "general",
+      "weight_g": 28,
+      "dimensions_cm": [8, 6, 2],
+      "pieces_per_selling_unit": 3,
+      "selling_units_per_order": 1,
+      "is_magnetic": true,
+      "suppliers": [
+        {
+          "id": "yiwugo-silicone",
+          "name": "义乌硅胶数码配件厂",
+          "platform": "yiwugo",
+          "url": "https://www.yiwugo.com/product/detail/990300404.html",
+          "piece_price_cny": "1.15",
+          "moq_pieces": 60,
+          "province": "浙江省"
+        }
+      ],
+      "market_prices": {
+        "MY": {"tiktok": "17.90"},
+        "SG": {"tiktok": "8.50"},
+        "PH": {"tiktok": "185"}
+      }
+    },
+    {
+      "id": "bulky-storage-trolley-trap",
+      "name": "三层塑料收纳推车(反面泡货对比样本)",
+      "category": "general",
+      "weight_g": 1450,
+      "dimensions_cm": [36, 24, 28],
+      "pieces_per_selling_unit": 1,
+      "selling_units_per_order": 1,
+      "suppliers": [
+        {
+          "id": "1688-taizhou-plastic",
+          "name": "台州日用塑业工厂",
+          "platform": "1688",
+          "url": "https://detail.1688.com/offer/770400505.html",
+          "piece_price_cny": "18.50",
+          "moq_pieces": 10,
+          "province": "浙江省"
+        }
+      ],
+      "market_prices": {
+        "TH": {"tiktok": "199", "shopee": "189"},
+        "ID": {"tiktok": "85000"}
+      }
+    }
+  ]
+}

@@ -1,0 +1,296 @@
+{
+  "schema_version": "sea-rate-cards-2026-v1",
+  "updated_at": "2026-11-28",
+  "scope": "东南亚跨境直邮五国 (TH/MY/VN/PH/SG) · Shopee & TikTok Shop 小资金轻小件选品核利默认费率库",
+  "fx_settlement_haircut": "0.02",
+  "default_prep_and_pack_cny_per_order": "2.00",
+  "default_batch_sets": 30,
+  "volumetric_divisor_cm3_per_kg": 6000,
+  "special_goods_shipping_multiplier": "1.30",
+  "onboarding_summary": {
+    "tiktok": {
+      "display_name": "TikTok Shop 东南亚跨境 POP",
+      "sole_proprietor_supported": true,
+      "company_license_supported": true,
+      "experience_required": false,
+      "license_note": "2026年8月31日起中国内地个体工商户执照（注册满14天）免第三方流水、免邀请码直通五国；新商享最高90天保证金豁免及30-120天佣金/手续费减免。",
+      "traffic_model": "短视频 + 达人建联带货 + 商品卡（需预留10%-15%达人佣金及投流空间）",
+      "default_ad_and_affiliate_rate": "0.15"
+    },
+    "shopee": {
+      "display_name": "Shopee 东南亚跨境直邮 (SLS)",
+      "sole_proprietor_supported": true,
+      "company_license_supported": true,
+      "experience_required": false,
+      "license_note": "企业或个体工商户营业执照均可入驻（注意个体户首站限制规则，企业执照可直开东南亚五国）；首店享前3个月免保证金及每月500单免佣，但2026年起新马泰越加收5%技术支持费。",
+      "traffic_model": "搜索 + 推荐 + 大促活动驱动（对不擅长拍视频的新手友好，建议预留8%-12%站内广告预算）",
+      "default_ad_and_affiliate_rate": "0.10"
+    },
+    "lazada_reference": {
+      "display_name": "Lazada 跨境店（参考）",
+      "sole_proprietor_supported": false,
+      "company_license_supported": true,
+      "license_note": "仅支持企业营业执照入驻，个体工商户暂不可开跨境店；客单价较高（约42美元），适合后续有公司执照后拓展。"
+    }
+  },
+  "warehouses": {
+    "yiwu": {
+      "id": "yiwu",
+      "name": "义乌集运中转仓",
+      "province": "浙江省",
+      "city": "金华市",
+      "district": "义乌市",
+      "near_provinces": ["浙江", "浙江省", "江苏", "江苏省", "上海", "上海市", "安徽", "安徽省", "江西", "江西省", "山东", "山东省"],
+      "domestic_express_cny": {
+        "near_first_kg": "5.00",
+        "near_additional_kg": "1.80",
+        "far_first_kg": "7.50",
+        "far_additional_kg": "2.60"
+      }
+    },
+    "dongguan": {
+      "id": "dongguan",
+      "name": "东莞/深圳集运中转仓",
+      "province": "广东省",
+      "city": "东莞市",
+      "district": "洪梅镇",
+      "near_provinces": ["广东", "广东省", "福建", "福建省", "广西", "广西壮族自治区", "湖南", "湖南省", "湖北", "湖北省"],
+      "domestic_express_cny": {
+        "near_first_kg": "5.00",
+        "near_additional_kg": "1.80",
+        "far_first_kg": "7.50",
+        "far_additional_kg": "2.60"
+      }
+    }
+  },
+  "category_duty_overrides": {
+    "TH": {
+      "apparel_footwear": "0.30",
+      "bags_packaging": "0.20",
+      "general": "0.10"
+    }
+  },
+  "markets": {
+    "TH": {
+      "name_zh": "泰国",
+      "currency": "THB",
+      "fx_per_cny_fallback": "4.78",
+      "cross_border_direct_mail_supported": true,
+      "cod_and_return_rate": "0.06",
+      "unrecoverable_return_cost_ratio": "0.85",
+      "tax_rule": {
+        "mode": "cross_border_withheld",
+        "import_vat_rate": "0.07",
+        "default_import_duty_rate": "0.10",
+        "de_minimis_local": "0",
+        "note": "2026年泰国取消1500泰铢免税额，跨境直邮包裹从1泰铢起代扣进口关税(10%-30%)+7%增值税；小家电/插头/玩具严查TISI认证。"
+      },
+      "shipping_seller_cny": {
+        "first_weight_g": 50,
+        "first_fee_cny": "2.50",
+        "step_weight_g": 10,
+        "step_fee_cny": "0.36",
+        "max_weight_g": 20000,
+        "channel_name": "中泰陆运/标准直邮藏价"
+      },
+      "platforms": {
+        "tiktok": {
+          "commission_rate": "0.0856",
+          "waiver_commission_rate": "0.0000",
+          "transaction_fee_rate": "0.0321",
+          "waiver_transaction_fee_rate": "0.0321",
+          "tech_or_service_fee_rate": "0.0000",
+          "fixed_fee_per_order_local": "0",
+          "waiver_note": "新商完成任务可享最长30天免佣（上限1000 THB）"
+        },
+        "shopee": {
+          "commission_rate": "0.1819",
+          "waiver_commission_rate": "0.0819",
+          "transaction_fee_rate": "0.0321",
+          "waiver_transaction_fee_rate": "0.0321",
+          "tech_or_service_fee_rate": "0.0500",
+          "fixed_fee_per_order_local": "1.07",
+          "waiver_note": "首店前3个月免佣或直减10%（月上限500单），5%技术支持费照收"
+        }
+      }
+    },
+    "MY": {
+      "name_zh": "马来西亚",
+      "currency": "MYR",
+      "fx_per_cny_fallback": "0.62",
+      "cross_border_direct_mail_supported": true,
+      "cod_and_return_rate": "0.04",
+      "unrecoverable_return_cost_ratio": "0.80",
+      "tax_rule": {
+        "mode": "lvg_included_under_threshold",
+        "lvg_rate": "0.10",
+        "lvg_threshold_local": "500",
+        "high_value_tax_rate": "0.15",
+        "note": "马来西亚对<=500 MYR跨境低值商品征收10% LVG销售税；华人比例高，中英文适配最容易。"
+      },
+      "shipping_seller_cny": {
+        "first_weight_g": 50,
+        "first_fee_cny": "2.80",
+        "step_weight_g": 10,
+        "step_fee_cny": "0.52",
+        "max_weight_g": 20000,
+        "channel_name": "中马西马空运标准直邮藏价"
+      },
+      "platforms": {
+        "tiktok": {
+          "commission_rate": "0.0972",
+          "waiver_commission_rate": "0.0000",
+          "transaction_fee_rate": "0.0378",
+          "waiver_transaction_fee_rate": "0.0378",
+          "tech_or_service_fee_rate": "0.0000",
+          "fixed_fee_per_order_local": "0",
+          "waiver_note": "新商完成任务可享最长120天免佣（上限4500 MYR）"
+        },
+        "shopee": {
+          "commission_rate": "0.1836",
+          "waiver_commission_rate": "0.0836",
+          "transaction_fee_rate": "0.0378",
+          "waiver_transaction_fee_rate": "0.0378",
+          "tech_or_service_fee_rate": "0.0500",
+          "fixed_fee_per_order_local": "0.54",
+          "waiver_note": "首店前3个月免佣或直减10%（月上限500单），5%技术支持费照收"
+        }
+      }
+    },
+    "VN": {
+      "name_zh": "越南",
+      "currency": "VND",
+      "fx_per_cny_fallback": "3520.00",
+      "cross_border_direct_mail_supported": true,
+      "cod_and_return_rate": "0.08",
+      "unrecoverable_return_cost_ratio": "0.85",
+      "tax_rule": {
+        "mode": "vat_and_withholding",
+        "import_vat_rate": "0.08",
+        "withholding_pit_rate": "0.01",
+        "note": "越南陆运极快且便宜，但2026年双平台佣金+手续费较高，且COD拒收率偏高（约8%），注意边检合规清关。"
+      },
+      "shipping_seller_cny": {
+        "first_weight_g": 50,
+        "first_fee_cny": "2.20",
+        "step_weight_g": 10,
+        "step_fee_cny": "0.30",
+        "max_weight_g": 20000,
+        "channel_name": "中越陆运标准直邮藏价"
+      },
+      "platforms": {
+        "tiktok": {
+          "commission_rate": "0.1400",
+          "waiver_commission_rate": "0.1400",
+          "transaction_fee_rate": "0.0600",
+          "waiver_transaction_fee_rate": "0.0000",
+          "tech_or_service_fee_rate": "0.0000",
+          "fixed_fee_per_order_local": "0",
+          "waiver_note": "新商完成任务可享90天免6%交易手续费（上限30,000,000 VND）"
+        },
+        "shopee": {
+          "commission_rate": "0.1533",
+          "waiver_commission_rate": "0.0533",
+          "transaction_fee_rate": "0.0600",
+          "waiver_transaction_fee_rate": "0.0600",
+          "tech_or_service_fee_rate": "0.0500",
+          "fixed_fee_per_order_local": "13000",
+          "waiver_note": "含3000 VND基础设施费+10000 VND跨境清关费；首店享3个月免佣额度"
+        }
+      }
+    },
+    "PH": {
+      "name_zh": "菲律宾",
+      "currency": "PHP",
+      "fx_per_cny_fallback": "8.15",
+      "cross_border_direct_mail_supported": true,
+      "cod_and_return_rate": "0.09",
+      "unrecoverable_return_cost_ratio": "0.85",
+      "tax_rule": {
+        "mode": "de_minimis_threshold",
+        "de_minimis_local": "10000",
+        "under_threshold_withholding_rate": "0.015",
+        "over_threshold_vat_rate": "0.12",
+        "note": "菲律宾保留10,000比索（约¥1200）免进口关税门槛，且TikTok佣金全东南亚最低、英语通用，非常适合新手轻小件测款（需算入约9% COD拒收损耗）。"
+      },
+      "shipping_seller_cny": {
+        "first_weight_g": 50,
+        "first_fee_cny": "3.20",
+        "step_weight_g": 10,
+        "step_fee_cny": "0.55",
+        "max_weight_g": 20000,
+        "channel_name": "中菲空运标准直邮藏价"
+      },
+      "platforms": {
+        "tiktok": {
+          "commission_rate": "0.0750",
+          "waiver_commission_rate": "0.0000",
+          "transaction_fee_rate": "0.0224",
+          "waiver_transaction_fee_rate": "0.0224",
+          "tech_or_service_fee_rate": "0.0000",
+          "fixed_fee_per_order_local": "0",
+          "waiver_note": "新商完成任务可享90天免佣（上限300,000 PHP）"
+        },
+        "shopee": {
+          "commission_rate": "0.1200",
+          "waiver_commission_rate": "0.0200",
+          "transaction_fee_rate": "0.0224",
+          "waiver_transaction_fee_rate": "0.0224",
+          "tech_or_service_fee_rate": "0.0100",
+          "shipping_program_rate": "0.0560",
+          "shipping_program_cap_local": "100",
+          "fixed_fee_per_order_local": "5.00",
+          "waiver_note": "菲律宾未加收5%技术支持费；免运服务费5.6%单件封顶100 PHP"
+        }
+      }
+    },
+    "SG": {
+      "name_zh": "新加坡",
+      "currency": "SGD",
+      "fx_per_cny_fallback": "0.186",
+      "cross_border_direct_mail_supported": true,
+      "cod_and_return_rate": "0.025",
+      "unrecoverable_return_cost_ratio": "0.80",
+      "tax_rule": {
+        "mode": "gst_included",
+        "gst_rate": "0.09",
+        "note": "新加坡客单价最高、退货率极低（线上支付为主，几乎无COD拒收），对全额低值进口商品征收9% GST，适合高溢价品质轻小件。"
+      },
+      "shipping_seller_cny": {
+        "first_weight_g": 50,
+        "first_fee_cny": "5.50",
+        "step_weight_g": 10,
+        "step_fee_cny": "0.58",
+        "max_weight_g": 20000,
+        "channel_name": "中新空运标准直邮藏价"
+      },
+      "platforms": {
+        "tiktok": {
+          "commission_rate": "0.0763",
+          "waiver_commission_rate": "0.0000",
+          "transaction_fee_rate": "0.0327",
+          "waiver_transaction_fee_rate": "0.0327",
+          "tech_or_service_fee_rate": "0.0000",
+          "fixed_fee_per_order_local": "0",
+          "waiver_note": "新商完成任务可享90天免佣"
+        },
+        "shopee": {
+          "commission_rate": "0.1600",
+          "waiver_commission_rate": "0.0600",
+          "transaction_fee_rate": "0.0300",
+          "waiver_transaction_fee_rate": "0.0300",
+          "tech_or_service_fee_rate": "0.0500",
+          "fixed_fee_per_order_local": "0",
+          "waiver_note": "首店前3个月免佣或直减10%（月上限500单），5%技术支持费照收"
+        }
+      }
+    },
+    "ID": {
+      "name_zh": "印度尼西亚",
+      "currency": "IDR",
+      "fx_per_cny_fallback": "2210.00",
+      "cross_border_direct_mail_supported": false,
+      "restriction_reason": "印尼贸易部新规严控跨境B2C直邮（最低FOB 100美元限制及SNI/BPOM/Halal强制认证），仅适合重资金本土仓/本土主体卖家，小资金起步阶段自动排除。"
+    }
+  }
+}

@@ -16,6 +16,8 @@ DISCOVERY_SOURCES = {
     'shopdora': ('shopee', 'shopee', 'local_sales', '商品销量'),
     'tiktok-keywords': ('tiktok', 'tiktok_shop', 'local_search', '搜索量'),
     'tiktok-products': ('tiktok', 'tiktok_shop', 'local_sales', '商品销量'),
+    'kalodata': ('tiktok', 'tiktok_shop', 'local_sales', '商品销量'),
+    'fastmoss-csv': ('tiktok', 'tiktok_shop', 'local_sales', '商品销量'),
 }
 ALLOWED_COLUMNS = {'title', 'keyword', 'product_url', 'product_id', 'shop_id', 'market',
                    'count', 'period', 'display_price', 'currency'}
@@ -117,7 +119,7 @@ def _product_from_record(platform, market, values, issues):
 def import_discovery(path, *, source, market, observed_on, mapping_path, period=None):
     """Read named fields from one export; quantity windows and market must be explicit."""
     if source not in DISCOVERY_SOURCES or market not in SHOPEE_HOSTS:
-        raise ValueError('请选择受支持的数据来源及市场（TH／MY／PH／ID）。')
+        raise ValueError('请选择受支持的数据来源及市场（TH／MY／VN／PH／SG／ID）。')
     observed_on = _observed_day(observed_on)
     if period is not None and (not isinstance(period, str) or not period.strip()):
         raise ValueError('统计窗不能为空。')

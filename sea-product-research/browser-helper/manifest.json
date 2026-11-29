@@ -1,11 +1,11 @@
 {
-  "manifest_version":3,
-  "name":"东南亚选品 · 手动补采",
-  "version":"0.3.6",
-  "minimum_chrome_version":"111",
-  "description":"按需读取当前商品页及1688、义乌购采购预览，保存商品和运费证据到本机。",
-  "permissions":["storage","activeTab","scripting"],
-  "host_permissions":["http://127.0.0.1/*"],
-  "background":{"service_worker":"worker.js"},
-  "action":{"default_popup":"popup.html"}
+  "manifest_version": 3,
+  "name": "东南亚选品 · 手动补采",
+  "version": "0.4.0",
+  "minimum_chrome_version": "111",
+  "description": "按需读取 Shopee/TikTok 五国商品页及 1688、义乌购采购预览（支持义乌仓/东莞深圳仓等任意集运仓），保存商品和运费证据到本机。",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {"service_worker": "worker.js"},
+  "action": {"default_popup": "popup.html"}
 }

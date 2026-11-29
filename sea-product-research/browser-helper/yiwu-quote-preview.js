@@ -71,29 +71,47 @@ function collectYiwugoQuotePreview(task, expectedUrl) {
     const total = labeled('实付');
     const counts = unique([...pageText.matchAll(/共\s*(\d+)\s*件商品/gu)].map(match => quantity(match[1])));
     const count = counts.length === 1 ? counts[0] : null;
+    function extractCnRegion(rawText, strictOnly = false) {
+      const src = String(rawText || '').trim();
+      const direct = src.match(/(?:^|[\s,，])(北京|上海|天津|重庆)市?[,，\s]*(?:\1市?[,，\s]*)?([\u3400-\u9fff]{2,10}?(?:区|县))(?:$|[\s,，])/u);
+      if (direct && (!strictOnly || src.length <= 80)) {
+        return {province: direct[1] + '市', city: direct[1] + '市', district: direct[2]};
+      }
+      const provNames = '(黑龙江|内蒙古|广东|广西|浙江|江苏|福建|江西|湖南|湖北|河南|河北|山东|山西|陕西|甘肃|青海|四川|云南|贵州|安徽|辽宁|吉林|海南|宁夏|新疆|西藏)';
+      const suffixMap = {广西: '壮族自治区', 内蒙古: '自治区', 宁夏: '回族自治区', 新疆: '维吾尔自治区', 西藏: '自治区'};
+      const pattern = strictOnly
+        ? new RegExp('^' + provNames + '(?:省|壮族自治区|回族自治区|维吾尔自治区|自治区)?[,，\\s]+([\\u3400-\\u9fff]{2,10}?市)[,，\\s]+([\\u3400-\\u9fff]{2,12}?(?:市|区|县|镇|街道))$', 'u')
+        : new RegExp('(?:^|[\\s,，])' + provNames + '(?:省|壮族自治区|回族自治区|维吾尔自治区|自治区)?[,，\\s]*([\\u3400-\\u9fff]{2,10}?市)[,，\\s]*([\\u3400-\\u9fff]{2,12}?(?:市|区|县|镇|街道))(?:$|[\\s,，]|(?=[A-Za-z0-9\\u3400-\\u9fff]))', 'u');
+      const m = src.match(pattern);
+      if (!m) return null;
+      const prov = m[1] + (suffixMap[m[1]] || '省');
+      return {province: prov, city: m[2], district: m[3]};
+    }
+
     const addressNodes = nodes(document, '.address-item.active,.address-item.selected,.address-item.checked,.address-list .active,[data-selected-shipping-address]');
     const selectedRadios = nodes(document, 'input[type="radio"]:checked');
     for (const radio of selectedRadios) {
       for (let node = radio.parentElement, level = 0; node && level < 4; node = node.parentElement, level++) {
-        if (/广东省[,，\s]*东莞市[,，\s]*洪梅镇/.test(text(node))) { addressNodes.push(node); break; }
+        if (extractCnRegion(text(node))) { addressNodes.push(node); break; }
       }
     }
-    let regionEvidence = addressNodes.map(text);
-    let selectionVerified = regionEvidence.length > 0;
-    if (!regionEvidence.length) {
-      regionEvidence = nodes(document, 'div,span,p,td,label').map(text).filter(value =>
-        value.length <= 80 && /^广东省[,，\s]*东莞市[,，\s]*洪梅镇$/.test(value));
+    let parsedRegions = addressNodes.map(node => extractCnRegion(text(node))).filter(Boolean);
+    let selectionVerified = parsedRegions.length > 0;
+    if (!parsedRegions.length) {
+      parsedRegions = nodes(document, 'div,span,p,td,label')
+        .map(node => text(node))
+        .filter(value => value.length <= 80)
+        .map(value => extractCnRegion(value, true))
+        .filter(Boolean);
       selectionVerified = false;
     }
-    const regions = unique(regionEvidence.flatMap(value => {
-      const match = value.match(/广东省[,，\s]*东莞市[,，\s]*(洪梅镇)/u);
-      return match ? ['广东省 东莞市 ' + match[1]] : [];
-    }));
-    const destination = regions.length === 1 ? {province: '广东省', city: '东莞市', district: '洪梅镇'} :
+    const regionMap = new Map(parsedRegions.map(r => [`${r.province} ${r.city} ${r.district}`, r]));
+    const regions = [...regionMap.keys()];
+    const destination = regions.length === 1 ? regionMap.get(regions[0]) :
       {province: null, city: null, district: null};
     const addressShapes = [];
     for (const leaf of nodes(document, 'div,span,p,td,label').filter(node =>
-      /^广东省[,，\s]*东莞市[,，\s]*洪梅镇$/.test(text(node))).slice(0, 3)) {
+      Boolean(extractCnRegion(text(node), true))).slice(0, 3)) {
       for (let node = leaf, level = 0; node && level < 4 && node !== document.body; node = node.parentElement, level++) {
         addressShapes.push({...shape(node),
           selected: node.getAttribute?.('aria-selected') === 'true' || node.getAttribute?.('aria-checked') === 'true',

@@ -1,24 +1,30 @@
-"""Choose search words from listing titles, without treating them as matching evidence."""
+"""Choose and rank 1688 search queries across arbitrary product categories."""
 import re
 import unicodedata
 
 from .rules import product_identity
 
 
-RACK_QUERIES = (
-    (r'ใต้อ่าง|ใต้ซิงค์|ใต้ซิงก์|under[ -]?sink', '厨房 水槽下 置物架'),
-    (r'ไมโครเวฟ|microwave', '微波炉 厨房 置物架'),
-    (r'ตู[้๊]เก็บจาน|ตู้เก็บของ.*กันฝุ่น|จานคร่อม|dish rack', '厨房 防尘 碗碟 收纳架'),
-    (r'เครื่องปรุง|spice rack', '双层 调料置物架 台面'),
-    (r'รถเข็น|trolley', '厨房 收纳推车 带轮'),
-    (r'เหล็กกล้าคาร์บอน|โลหะ|carbon steel', '厨房 碳钢 多层置物架'),
-)
+MATERIAL_LABELS = {
+    'pp': 'PP',
+    'abs': 'ABS',
+    'silicone': '硅胶',
+    'plastic': '塑料',
+    'stainless_steel': '不锈钢',
+    'carbon_steel': '碳钢',
+    'aluminum_alloy': '铝合金',
+    'iron': '铁',
+    'wood': '实木',
+    'bamboo': '竹制',
+    'cotton': '纯棉',
+    'pu_leather': 'PU皮',
+}
 
 
 def normalize_supplier_keywords(keywords):
-    """Validate the short explicit aliases used for 1688 search."""
-    if not isinstance(keywords, list) or not 1 <= len(keywords) <= 3:
-        raise ValueError('supplier_keywords 需要 1 至 3 条中文采购词')
+    """Validate the short explicit Chinese aliases used for 1688/Yiwugo search."""
+    if not isinstance(keywords, list) or not 1 <= len(keywords) <= 5:
+        raise ValueError('supplier_keywords 需要 1 至 5 条中文采购词')
     normalized = []
     for keyword in keywords:
         if not isinstance(keyword, str) or not re.search(r'[\u3400-\u9fff]', keyword):
@@ -34,7 +40,7 @@ def normalize_supplier_keywords(keywords):
 
 
 def supplier_queries(product, family, fallback, keywords=None):
-    """Use explicit aliases as provided or retain the legacy inferred query."""
+    """Use explicit Chinese sourcing keywords or derive from fallback + structured specs."""
     if keywords is not None:
         return normalize_supplier_keywords(keywords)
     return [supplier_query(product, family, fallback)]
@@ -76,9 +82,11 @@ def rank_supplier_cards(searches, config):
         for card in cards:
             title = ''.join(_title_words(card['title']))
             signals = [_query_title_signals(title, phrase) for phrase in queries]
-            relevance = {'score': max(score for score, _ in signals),
-                         'matched_terms': sorted({term for _, terms in signals for term in terms}),
-                         'priority_title': bool(preferred_pattern and re.search(preferred_pattern, card['title'], re.I))}
+            relevance = {
+                'score': max(score for score, _ in signals),
+                'matched_terms': sorted({term for _, terms in signals for term in terms}),
+                'priority_title': bool(preferred_pattern and re.search(preferred_pattern, card['title'], re.I)),
+            }
             advertised = card.get('is_ad')
             ad_status = 0 if advertised is False else 2 if advertised is True else 1
             quality = (ad_status, not relevance['priority_title'], -relevance['score'])
@@ -113,19 +121,12 @@ def _query_title_signals(title, query):
 
 
 def supplier_query(product, family, fallback):
-    query = fallback
-    title = product.get('title') or ''
+    query = (fallback or '').strip()
     variant = next((row for row in product.get('variants', []) if row.get('stock_available') is True), {})
     specs = variant.get('specs', {})
-    if family == 'kitchen-storage-rack':
-        query = next((keyword for pattern, keyword in RACK_QUERIES if re.search(pattern, title, re.I)), fallback)
-        if '收纳推车' in query and re.search(r'พลาสติก|plastic|\bPP\b|\bABS\b', title, re.I):
-            query += ' 塑料'
-    if family == 'kitchen-storage-rack' and specs.get('layers') and '双层' not in query:
-        query += ' ' + str(specs['layers']) + '层'
-    materials = {'pp': 'PP', 'plastic': '塑料', 'stainless_steel': '不锈钢',
-                 'carbon_steel': '碳钢', 'iron': '铁'}
-    material = materials.get(specs.get('material'))
+    material = MATERIAL_LABELS.get(specs.get('material'))
     if material and material not in query:
-        query += ' ' + material
+        query = f'{query} {material}'.strip()
+    if specs.get('capacity_ml') and 'ml' not in query.lower():
+        query = f"{query} {specs['capacity_ml']}ml".strip()
     return query

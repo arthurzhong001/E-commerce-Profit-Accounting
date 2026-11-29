@@ -1,7 +1,7 @@
 importScripts('collect.js', 'quote-preview.js', 'yiwu-quote-preview.js');
 
 const supportedHosts = new Set([
-  'shopee.co.th', 'shopee.com.my', 'shopee.ph', 'shopee.co.id',
+  'shopee.co.th', 'shopee.com.my', 'shopee.vn', 'shopee.ph', 'shopee.sg', 'shopee.co.id',
   'shop.tiktok.com', 'login.taobao.com',
   'www.yiwugo.com', 'yiwugo.com',
 ]);

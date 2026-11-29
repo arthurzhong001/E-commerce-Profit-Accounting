@@ -81,7 +81,7 @@ test('keeps mixed selections and stale totals out of a single-variant quote', ()
   assert.equal(stale.shipping_fee_cny, null);
 });
 
-function checkoutCapture({multipleProducts = false, markedAddress = true, negotiableFreight = false} = {}) {
+function checkoutCapture({multipleProducts = false, markedAddress = true, negotiableFreight = false, regionText = '广东省,东莞市,洪梅镇'} = {}) {
   const productId = negotiableFreight ? '926387648' : '984173327';
   const productUrl = 'https://www.yiwugo.com/product/detail/' + productId + '.html';
   const title = negotiableFreight ? '封箱器胶带打包器4.8cm宽度铁质加厚,刀头不锈钢' :
@@ -92,11 +92,11 @@ function checkoutCapture({multipleProducts = false, markedAddress = true, negoti
   const row = {...element(title + ' ' + selection, {'a[href]': [imageLink, titleLink]}), tagName: 'DIV', className: 'order-product'};
   imageLink.parentElement = row;
   titleLink.parentElement = row;
-  const address = element('用户姓名 13800000000 广东省,东莞市,洪梅镇 TikTok 东莞自建分拨中心');
-  const leafAddress = element('广东省,东莞市,洪梅镇');
+  const address = element('用户姓名 13800000000 ' + regionText + ' 跨境集运分拨仓');
+  const leafAddress = element(regionText);
   const summary = negotiableFreight ? '小计（不含运费）：¥40.00 运费待议 商品合计：¥40.00 运费合计：运费待议 实付：¥40.00' :
     '小计（不含运费）：¥58.00 运费：¥9.00 商品合计：¥58.00 运费合计：¥9.00 实付：¥67.00';
-  const body = element('用户姓名 13800000000 广东省,东莞市,洪梅镇 ' + title + ' ' + selection +
+  const body = element('用户姓名 13800000000 ' + regionText + ' ' + title + ' ' + selection +
     ' 买家留言 共10件商品 ' + summary + ' 提交订单');
   row.parentElement = body;
   const productLinks = [imageLink, titleLink];
@@ -128,6 +128,16 @@ test('reads the observed single-product confirmation layout without exporting re
   assert.equal(quote.destination_selection_verified, true);
   assert.equal(quote.sku_id, null);
   assert.doesNotMatch(JSON.stringify(result), /13800000000|用户姓名|买家留言/);
+});
+
+test('supports Yiwu and Shenzhen transit warehouse addresses on Yiwugo checkout', () => {
+  const yiwu = checkoutCapture({regionText: '浙江省,金华市,义乌市'}).quote;
+  assert.deepEqual({...yiwu.destination}, {province: '浙江省', city: '金华市', district: '义乌市'});
+  assert.equal(yiwu.destination_selection_verified, true);
+
+  const sz = checkoutCapture({regionText: '广东省,深圳市,宝安区'}).quote;
+  assert.deepEqual({...sz.destination}, {province: '广东省', city: '深圳市', district: '宝安区'});
+  assert.equal(sz.destination_selection_verified, true);
 });
 
 test('confirmation fallback marks address selection uncertain and rejects multiple products', () => {

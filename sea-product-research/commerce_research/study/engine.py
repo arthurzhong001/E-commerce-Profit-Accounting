@@ -9,13 +9,13 @@ from pathlib import Path
 from urllib.parse import quote, unquote_to_bytes, urlsplit
 
 from ..config import Job
+from ..io import json_file
 from ..models import CapturedPage, MarketProfile
-from ..pipeline import json_file
 from ..registry import Registry
 from ..recovery import CaptureFailure
 from ..sourcing1688.parser import normalize_capture, number
 from .rules import (
-    SHOPEE_HOSTS, digest, factory_verdict, freight_verdict, product_identity, sales,
+    MARKET_PROFILES, SHOPEE_HOSTS, digest, factory_verdict, freight_verdict, product_identity, sales,
     structural_match, supplier_offer_urls, top_sales,
 )
 from .quote_preview import check_quote_preview, quote_claim_context, write_reviewed_preview_quotes
@@ -74,7 +74,7 @@ class Study:
         self.config_path = Path(config_path).resolve()
         self.config = json.loads(self.config_path.read_text(encoding='utf-8'))
         if self.config.get('schema_version') != 'product-study-v1' or self.config.get('market') not in SHOPEE_HOSTS:
-            raise ValueError('Supported markets are TH, MY, PH and ID')
+            raise ValueError('Supported markets are TH, MY, VN, PH, SG and ID')
         if type(self.config.get('top_n')) is not int or not 1 <= self.config['top_n'] <= 50:
             raise ValueError('top_n must be 1..50')
         supplier_limit = self.config.get('supplier_candidates_per_product', 5)
@@ -504,10 +504,11 @@ class Study:
         elif kind=='detail':
             key,pid,shop,url=product_identity(platform,task['url'],self.config['market'])
             code=self.config['market']
-            currency,locale,timezone_name={'TH':('THB','th-TH','Asia/Bangkok'),'MY':('MYR','ms-MY','Asia/Kuala_Lumpur'),'PH':('PHP','en-PH','Asia/Manila'),'ID':('IDR','id-ID','Asia/Jakarta')}[code]
-            settings=self.config['platforms'][platform]
-            divisor=('100000' if platform=='shopee' else '1') if code=='TH' else None
-            if settings.get('price_scale_verified') is True:
+            currency,locale,timezone_name,_,_=MARKET_PROFILES[code]
+            settings=self.config.get('platforms',{}).get(platform,{})
+            # Shopee v4 item API scales currency units by 100000 across SEA sites; TikTok uses decimal strings (scale 1).
+            divisor='100000' if platform=='shopee' else '1'
+            if settings.get('price_divisor') is not None:
                 divisor=settings.get('price_divisor')
             job=Job('normal-browser-study',MarketProfile(code,currency,locale,timezone_name,origin='https://'+SHOPEE_HOSTS[code] if platform=='shopee' else 'https://shop.tiktok.com'),
                     {'key':self.config['family']},{'plugin':'replay'},'shopee-pdp-v1' if platform=='shopee' else 'tiktok-seo-pdp-v2',
@@ -536,7 +537,7 @@ class Study:
                 price = number(row.get('price_text'))
                 stock = number(row.get('stock_text'), integer=True)
                 unit = row.get('unit')
-                if isinstance(name, str) and name.strip() and price is not None and stock is not None and unit in ('件', '个', '套', '包', '只', '组', '对', '箱'):
+                if isinstance(name, str) and name.strip() and price is not None and stock is not None and unit in ('件', '个', '套', '包', '只', '组', '对', '箱', '把', '片', '卷', '台'):
                     visible_orders.append({'name': name[:120], 'price': price, 'stock': stock, 'unit': unit})
             if visible_orders:
                 task['unbound_order_rows'] = visible_orders
@@ -557,9 +558,10 @@ class Study:
             factory=cap.get('factory',{})
             self.state['factory_records'][pid]={'record':factory,'evidence_ref':task['evidence'],
                 'verdict':factory_verdict(factory,self.config['family'])}
+            fallback_pattern = re.escape(self.config.get('supplier_keyword', '')) if self.config.get('supplier_keyword') else '(?!)'
             for url in cap.get('factory_links',[])[:2]:
                 self.add_task('factory','1688',url,offer_id=pid,product_category=self.config['family'],
-                              category_pattern=self.config.get('factory_category_pattern','置物架|收纳架|厨房架' if self.config['family']=='kitchen-storage-rack' else '(?!)'))
+                              category_pattern=self.config.get('factory_category_pattern', fallback_pattern))
         elif kind=='factory':
             pid=task['context']['offer_id'];factory=cap.get('factory',{})
             self.state['factory_records'][pid]={'record':factory,'evidence_ref':task['evidence'],
@@ -680,7 +682,7 @@ class Study:
             self.compare_suppliers()
 
     def compare_retail(self, products):
-        fields = self.config.get('comparison_fields', None if self.config['family'] == 'kitchen-storage-rack' else [])
+        fields = self.config.get('comparison_fields', [])
         self.state['cross_platform_candidates'] = [
             {'left': a['key'], 'right': b['key'], 'left_sku_id': av['sku_id'], 'right_sku_id': bv['sku_id'],
              **structural_match(av, bv, fields)}
@@ -690,7 +692,7 @@ class Study:
         ]
 
     def compare_suppliers(self):
-        fields = self.config.get('comparison_fields', None if self.config['family'] == 'kitchen-storage-rack' else [])
+        fields = self.config.get('comparison_fields', [])
         comparisons = []
         for candidate in self.state['supplier_candidates']:
             anchor = self.state['products'].get(candidate['anchor_key'], {})
@@ -754,25 +756,26 @@ class Study:
             self.advance_targeted()
             return
         phase=self.state['phase']
+        n = self.config['top_n']
         if phase=='sales_discovery':
             self.refresh_rankings()
-            if not all(len(self.state['rankings'][p]['items'])==self.config['top_n'] for p in ('shopee','tiktok')):
+            if not all(len(self.state['rankings'][p]['items'])==n for p in ('shopee','tiktok')):
                 for platform,ranking in self.state['rankings'].items():
-                    if platform not in paused and len(ranking['items'])==self.config['top_n']:
+                    if platform not in paused and len(ranking['items'])==n:
                         for card in ranking['items']:self.add_task('detail',platform,card['url'])
-                self.state['blockers']=list(dict.fromkeys(self.state['blockers']+['两平台各10件及可比较销量证据未齐；不启动1688找货']))
+                self.state['blockers']=list(dict.fromkeys(self.state['blockers']+[f'两平台各{n}件及可比较销量证据未齐；不启动1688找货']))
                 return
             self.state['phase']='overseas_details'
-            self.state['blockers']=[b for b in self.state['blockers'] if not b.startswith('两平台各10件')]
+            self.state['blockers']=[b for b in self.state['blockers'] if not b.startswith('两平台各')]
             for rank in self.state['rankings'].values():
                 for card in rank['items']:self.add_task('detail',card['platform'],card['url'])
         elif phase=='overseas_details':
             expected={r['key'] for rank in self.state['rankings'].values() for r in rank['items']}
             if expected-set(self.state['products']):
-                self.state['blockers']=list(dict.fromkeys(self.state['blockers']+['海外前20件的SKU详情未齐']))
+                self.state['blockers']=list(dict.fromkeys(self.state['blockers']+[f'海外前{n*2}件的SKU详情未齐']))
                 return
             self.state['phase']='supplier_sourcing'
-            self.state['blockers']=[b for b in self.state['blockers'] if not b.startswith('海外前20件')]
+            self.state['blockers']=[b for b in self.state['blockers'] if not b.startswith('海外前')]
             products = [self.state['products'][key] for key in sorted(expected)]
             self.compare_retail(products)
             self.queue_supplier_searches(products)
@@ -781,7 +784,7 @@ class Study:
             self.compare_suppliers()
             self.state['blockers']=list(dict.fromkeys(self.state['blockers']+[
                 '待核实每组1688相同/高度相似SKU，未确认候选不作同款价格',
-                *([] if self.config['warehouse'].get('assignment_verified') or self.config['warehouse'].get('reference_destination_verified') else ['TikTok目的地区域尚未确认，国内运费未绑定'])]))
+                *([] if self.config['warehouse'].get('assignment_verified') or self.config['warehouse'].get('reference_destination_verified') else ['目的地区域尚未确认，国内运费未绑定'])]))
             self.queue_supplier_quotes()
 
         elif phase=='supplier_qualification' and self.completion()['three_platform_complete']:

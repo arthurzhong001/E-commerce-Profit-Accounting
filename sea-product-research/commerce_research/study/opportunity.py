@@ -13,8 +13,8 @@ from .purchase_units import purchase_units, per_unit_costs
 from .purchase_preview import canonical_yiwugo_url
 
 
-CURRENCIES = {'TH': 'THB', 'MY': 'MYR', 'PH': 'PHP', 'ID': 'IDR'}
-DISCOVERY_MARKETS = set(CURRENCIES) | {'VN', 'SG'}
+CURRENCIES = {'TH': 'THB', 'MY': 'MYR', 'VN': 'VND', 'PH': 'PHP', 'SG': 'SGD', 'ID': 'IDR'}
+DISCOVERY_MARKETS = set(CURRENCIES)
 LOCAL_SIGNALS = {'local_search', 'buyer_feedback', 'local_sales'}
 DEMAND_SIGNALS = LOCAL_SIGNALS | {'neighbor_sales'}
 

@@ -122,7 +122,7 @@ function collectQuotePreview(task, expectedUrl) {
     for (let parent = row.parentElement, level = 0; color && parent && level < 7; parent = parent.parentElement, level++) {
       const text = rendered(parent);
       if (text.length > 8000) break;
-      spec = text.match(/(?:^|\n)\s*规格\s*\n\s*(?:\d+\s*\n\s*)?(\d{1,2}\s*层)\s*\n\s*颜色(?:\s|$)/u)?.[1];
+      spec = text.match(/(?:^|\n)\s*(?:规格|尺寸|型号|容量|款式)\s*\n\s*(?:\d+\s*\n\s*)?([^\n]{1,32}?)\s*\n\s*(?:颜色|款式|规格)(?:\s|$)/u)?.[1]?.trim() || null;
       if (spec) break;
     }
     const price = compact(rendered(row.querySelector('.item-price-stock,[data-sku-price],.gyp-pro-table-price')));
@@ -147,7 +147,7 @@ function collectQuotePreview(task, expectedUrl) {
       const directCity = text.match(/(北京|上海|天津|重庆)市?(?:\1市?)?([\u3400-\u9fff]{2,8}?(?:区|县))/u);
       if (directCity) return JSON.stringify({province: directCity[1] + '市', city: directCity[1] + '市', district: directCity[2]});
       const provincePattern = '(黑龙江|内蒙古|广东|广西|浙江|江苏|福建|江西|湖南|湖北|河南|河北|山东|山西|陕西|甘肃|青海|四川|云南|贵州|安徽|辽宁|吉林|海南|宁夏|新疆|西藏)';
-      const general = text.match(new RegExp(provincePattern + '(?:省|壮族自治区|回族自治区|维吾尔自治区|自治区)([\\u3400-\\u9fff]{2,10}?市)([\\u3400-\\u9fff]{2,12}?(?:街道|区|县|镇))?', 'u'));
+      const general = text.match(new RegExp(provincePattern + '(?:省|壮族自治区|回族自治区|维吾尔自治区|自治区)([\\u3400-\\u9fff]{2,10}?市)([\\u3400-\\u9fff]{2,12}?(?:街道|市|区|县|镇))?', 'u'));
       return general ? JSON.stringify({province: general[0].slice(0, general[0].indexOf(general[2])), city: general[2], district: general[3] || null}) : null;
     }));
     return regions.length === 1 ? JSON.parse(regions[0]) : {province: null, city: null, district: null};

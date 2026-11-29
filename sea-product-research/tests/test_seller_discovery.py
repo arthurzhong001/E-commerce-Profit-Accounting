@@ -140,8 +140,7 @@ class GroupingTests(unittest.TestCase):
 
 class DiscoveryCommandTests(unittest.TestCase):
     def test_csv_runs_through_the_command_and_exports_both_ranked_and_unmatched_rows(self):
-        data_root = PROJECT.parent / 'sea-product-research-data'
-        with TemporaryDirectory(dir=data_root) as directory:
+        with TemporaryDirectory() as directory:
             temp_root = Path(directory)
             source = temp_root / 'fixture-offers.csv'
             output = temp_root / 'results'

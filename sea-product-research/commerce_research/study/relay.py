@@ -6,7 +6,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from ..pipeline import json_file
+from ..io import json_file
 from .purchase_preview import save_purchase_diagnostic, save_purchase_preview
 from .report import render
 

@@ -3,7 +3,7 @@
 from decimal import Decimal, InvalidOperation, Overflow, ROUND_FLOOR, ROUND_HALF_UP, localcontext
 
 
-MARKET_CURRENCIES = {"THB", "MYR", "PHP", "IDR"}
+MARKET_CURRENCIES = {"THB", "MYR", "VND", "PHP", "SGD", "IDR"}
 COST_FIELDS = (
     "china_freight_cny",
     "international_freight",

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import urlsplit
 
-from ..pipeline import json_file
+from ..io import json_file
 
 
 REGION_PARTS = ('province', 'city', 'district')

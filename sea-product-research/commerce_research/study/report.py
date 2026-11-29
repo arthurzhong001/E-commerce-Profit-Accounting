@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from .fx import retained as retained_fx
 from .review import load_reviews
+from .rules import MARKET_PROFILES
 
 
 def e(value):
@@ -94,8 +95,8 @@ def spec_table(specs):
 def reviewed_sections(study, fx):
     sections = []
     market = study.config['market']
-    currency = {'TH':'THB','MY':'MYR','PH':'PHP','ID':'IDR'}[market]
-    symbol = '฿' if market == 'TH' else currency + ' '
+    currency, _, _, _, sym = MARKET_PROFILES[market]
+    symbol = sym if market == 'TH' else sym + ' '
     rate_key = currency.lower()+'_per_cny'
     warehouse = study.config['warehouse']
     region = warehouse.get('district') or '参考目的地'
@@ -289,10 +290,10 @@ def marketplace_purchase_previews(study):
 
 def render(study, *, fx_as_of=None):
     state,cfg=study.state,study.config
-    currency={'TH':'THB','MY':'MYR','PH':'PHP','ID':'IDR'}[cfg['market']]
+    currency, _, _, _, sym = MARKET_PROFILES[cfg['market']]
     rate_key=currency.lower()+'_per_cny'
     fx=retained_fx(study.root,as_of=fx_as_of,currency=currency) or cfg.get('fx',{})
-    symbol='฿' if cfg['market']=='TH' else currency+' '
+    symbol=sym if cfg['market']=='TH' else sym+' '
     acceptance=study.acceptance()
     targets = state.get('retail_targets', [])
     supplier_targets = state.get('supplier_targets', [])

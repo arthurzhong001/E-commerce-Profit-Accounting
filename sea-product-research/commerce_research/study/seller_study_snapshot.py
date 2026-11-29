@@ -28,8 +28,8 @@ def load_study_snapshots(path, document, *, market, platform):
                 or raw.get('captured_at') != product.get('captured_at')):
             raise ValueError(f'商品或采集证据不一致：{evidence_path}')
         when = datetime.fromisoformat(raw['captured_at'].replace('Z', '+00:00'))
-        # Country reporting dates use the market's platform time (Jakarta for ID).
-        offset = 7 if market in {'TH', 'ID'} else 8
+        # Country reporting dates use the market's platform time (UTC+7 for TH/VN/ID, UTC+8 for MY/PH/SG).
+        offset = 7 if market in {'TH', 'VN', 'ID'} else 8
         day = when.astimezone(timezone(timedelta(hours=offset))).date().isoformat()
         total = product.get('sales') or {}
         for sku in product.get('variants') or [{}]:

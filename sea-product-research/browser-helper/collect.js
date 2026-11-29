@@ -2,13 +2,13 @@
 function collectPage(task, expectedUrl) {
   const page = new URL(location.href);
   const originPath = page.origin + page.pathname;
-  const shopeeHosts = ['shopee.co.th', 'shopee.com.my', 'shopee.ph', 'shopee.co.id'];
+  const shopeeHosts = ['shopee.co.th', 'shopee.com.my', 'shopee.vn', 'shopee.ph', 'shopee.sg', 'shopee.co.id'];
   const text = node => (node?.innerText || node?.textContent || '').trim();
   const fieldsByRoute = {
     '/search': ['keyword', 'sortBy', 'page'],
     '/selloffer/offer_search.htm': ['keywords'],
   };
-  const allowedFields = /^\/(th|my|ph|id)\/s\/?$/.test(page.pathname) ? ['q'] :
+  const allowedFields = /^\/(th|my|vn|ph|sg|id)\/s\/?$/.test(page.pathname) ? ['q'] :
     fieldsByRoute[page.pathname.replace(/\/$/, '')] || [];
   // Keep the raw encoding of search parameters: 1688 uses non-UTF8 keywords.
   const query = page.search.slice(1).split('&').filter(pair => allowedFields.includes(pair.split('=')[0]));
@@ -25,7 +25,7 @@ function collectPage(task, expectedUrl) {
       return 'verification_required';
     }
     const headings = [document.title, ...[...document.querySelectorAll('h1,h2,[role=dialog]')].map(text)].join(' ');
-    if (/verify you are human|security (?:check|verification)|完成验证|安全验证|ยืนยันว่าคุณเป็นมนุษย์/i.test(headings)) {
+    if (/verify you are human|security (?:check|verification)|完成验证|安全验证|ยืนยันว่าคุณเป็นมนุษย์|xác minh bạn là con người/i.test(headings)) {
       return 'verification_required';
     }
     if (/\btoo many requests\b|\brate limit exceeded\b/i.test(headings)) return 'rate_limited';
@@ -54,26 +54,26 @@ function collectPage(task, expectedUrl) {
 
   function tiktokFailure(task){
     if(task.platform!=='tiktok')return null;
-    const requested=new URL(task.url||location.href).pathname.match(/^\/(th|my|ph|id)(?:\/|$)/i)?.[1]?.toLowerCase();
-    const actual=location.pathname.match(/^\/(th|my|ph|id)(?:\/|$)/i)?.[1]?.toLowerCase();
+    const requested=new URL(task.url||location.href).pathname.match(/^\/(th|my|vn|ph|sg|id)(?:\/|$)/i)?.[1]?.toLowerCase();
+    const actual=location.pathname.match(/^\/(th|my|vn|ph|sg|id)(?:\/|$)/i)?.[1]?.toLowerCase();
     if(requested&&actual&&requested!==actual)return 'market_mismatch';
     if(task.kind!=='detail')return null;
     if(new URL(location.href).searchParams.get('enter_method')==='region_not_match')return 'product_unavailable_in_market';
     const notice=[...document.querySelectorAll('h1,h2,[role=alert],[role=dialog]')].map(text).join(' ');
-    if(/此国家或地区未提供的商品|此商品在你的国家或地区不可用|product is not available in your country or region|สินค้านี้ไม่พร้อมจำหน่ายในประเทศหรือภูมิภาค/i.test(notice)){
+    if(/此国家或地区未提供的商品|此商品在你的国家或地区不可用|product is not available in your country or region|สินค้านี้ไม่พร้อมจำหน่ายในประเทศหรือภูมิภาค|sản phẩm này không có sẵn/i.test(notice)){
       return 'product_unavailable_in_market';
     }
     return null;
   }
   function publicProduct(url,platform){try{const u=new URL(url,location.href);if(u.protocol!=='https:'&&!(platform==='1688'&&u.protocol==='http:'))return null;
     if(platform==='shopee'&&shopeeHosts.includes(u.hostname)&&u.hostname===location.hostname){const m=u.pathname.match(/\/product\/(\d+)\/(\d+)/)||u.pathname.match(/-i\.(\d+)\.(\d+)$/);if(m)return u.origin+'/product/'+m[1]+'/'+m[2];}
-    if(platform==='tiktok'&&u.hostname==='shop.tiktok.com'){const m=u.pathname.match(/^\/(th|my|ph|id)\/pdp\/(?:[^/]+\/)?(\d{15,21})\/?$/);const current=location.pathname.match(/^\/(th|my|ph|id)\//);if(m&&current&&m[1]===current[1])return u.origin+'/'+m[1]+'/pdp/'+m[2];}
+    if(platform==='tiktok'&&u.hostname==='shop.tiktok.com'){const m=u.pathname.match(/^\/(th|my|vn|ph|sg|id)\/pdp\/(?:[^/]+\/)?(\d{15,21})\/?$/);const current=location.pathname.match(/^\/(th|my|vn|ph|sg|id)\//);if(m&&current&&m[1]===current[1])return u.origin+'/'+m[1]+'/pdp/'+m[2];}
     if(platform==='1688'&&u.hostname==='detail.1688.com'&&/^\/offer\/\d+\.html$/.test(u.pathname))return 'https://detail.1688.com'+u.pathname;
   }catch{}return null;}
   function sold(s){
-    const m=s.match(/(?:每月|月售|近30天|最近30天)?\s*(?:ขายแล้ว|จำหน่ายแล้ว|已售出|已售|售出|sold|terjual|naibenta)\s*([\d,.]+\s*(?:[kKmM千萬万亿億]|พัน|หมื่น|แสน|ล้าน|ribu|rb|juta|jt)?\+?)([^\n]{0,24})/i)||s.match(/([\d,.]+\s*(?:[kKmM千萬万亿億]|พัน|หมื่น|แสน|ล้าน|ribu|rb|juta|jt)?\+?)\s*(?:sold|terjual|naibenta|ขายแล้ว|จำหน่ายแล้ว|已售出|已售|售出)([^\n]{0,24})/i);
+    const m=s.match(/(?:每月|月售|近30天|最近30天)?\s*(?:ขายแล้ว|จำหน่ายแล้ว|已售出|已售|售出|sold|terjual|naibenta|đã bán)\s*([\d,.]+\s*(?:[kKmM千萬万亿億]|พัน|หมื่น|แสน|ล้าน|ribu|rb|juta|jt|nghìn|ngàn|triệu|tr)?\+?)([^\n]{0,24})/i)||s.match(/([\d,.]+\s*(?:[kKmM千萬万亿億]|พัน|หมื่น|แสน|ล้าน|ribu|rb|juta|jt|nghìn|ngàn|triệu|tr)?\+?)\s*(?:sold|terjual|naibenta|đã bán|ขายแล้ว|จำหน่ายแล้ว|已售出|已售|售出)([^\n]{0,24})/i);
     if(!m)return {raw:null,phrase:null,period:'unknown'};
-    const period=/30\s*(?:วัน|days|hari|araw|天)/i.test(m[0])?'last_30_days':/每月|月售|เดือน|month|bulan|buwan/i.test(m[0])?'monthly':'platform_display_total';
+    const period=/30\s*(?:วัน|days|hari|araw|ngày|天)/i.test(m[0])?'last_30_days':/每月|月售|เดือน|month|bulan|buwan|tháng/i.test(m[0])?'monthly':'platform_display_total';
     return {raw:m[1].replace(/\s+/g,''),phrase:m[0],period};
   }
   function boundedTikTokResults(task){
@@ -128,7 +128,7 @@ function collectPage(task, expectedUrl) {
       result.push({url,title:listingTitle.slice(0,500),image_url:img?.currentSrc||img?.src||null,position:result.length+1,card_text:s,
         is_ad:markedAd,ad_basis:'scoped_rendered_card_ad_label',
         sold_raw:count.raw,sold_phrase:count.phrase,sold_period:count.period,scope_basis:bounds?.basis||{type:'configured_search_container'},
-        price_raw:(s.match(/(?:฿|¥|￥|₱|RM|Rp)\s*[\d,]+(?:\s*\.\s*\d+)?/i)||[])[0]?.replace(/\s/g,'')||null});
+        price_raw:(s.match(/(?:S\$|฿|¥|￥|₱|RM|Rp|₫)\s*[\d,.]+(?:\s*\.\s*\d+)?|[\d,.]+\s*₫/i)||[])[0]?.replace(/\s/g,'')||null});
       if(result.length>=limit)break;
     }
     return result;

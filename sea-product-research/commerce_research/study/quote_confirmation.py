@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from ..pipeline import json_file
+from ..io import json_file
 from ..recovery import FileLease
 from .data_paths import data_path
 from .quote_preview import check_quote_preview
