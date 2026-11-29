@@ -1,0 +1,24 @@
+{
+  "schema_version": "opportunity-reviewed-quotes-v1",
+  "quotes": [
+    {
+      "offer_id": null,
+      "sku_id": null,
+      "quantity": null,
+      "goods_amount_cny": null,
+      "shipping_fee_cny": null,
+      "destination": {
+        "province": null,
+        "city": null,
+        "district": null
+      },
+      "source_type": null,
+      "source": null,
+      "evidence_path": null,
+      "evidence_sha256": null,
+      "captured_at": null,
+      "expires_on": null,
+      "stock_covers_quantity": null
+    }
+  ]
+}

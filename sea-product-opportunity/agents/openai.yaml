@@ -1,0 +1,4 @@
+interface:
+  display_name: "东南亚选品与利润验证"
+  short_description: "从当地卖家样本找选品缺口，比对 1688 和义乌购报价，按每销售套核算贡献利润"
+  default_prompt: "使用 $sea-product-opportunity 调研目标市场的零售规格，对照 1688 和义乌购货源核算到仓价及利润，列出可试卖商品和待补证据。"

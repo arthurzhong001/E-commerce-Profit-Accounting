@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>东南亚选品 · 手动补采</title>
+<style>
+  body{font:14px/1.6 "Microsoft YaHei",sans-serif;width:355px;margin:16px;color:#17392f}
+  h1{font-size:17px}
+  input,button{margin:4px 5px 7px 0}
+  button{padding:7px 10px;background:#28685e;color:white;border:0;border-radius:4px}
+  button:disabled{opacity:.5}
+  #status{white-space:pre-wrap;background:#edf4ef;padding:10px;overflow-wrap:anywhere}
+</style>
+<h1>东南亚选品 · 手动补采</h1>
+<label for="pairing">本机批次连接文件</label><br>
+<input type="file" id="pairing" accept=".json,application/json">
+<div>
+  <button id="capture">补采当前页</button>
+  <button id="capture-quote">采集订单运费</button>
+  <button id="refresh">查看批次状态</button>
+</div>
+<div id="status" role="status">尚未连接</div>
+<script src="popup.js"></script>
+</html>

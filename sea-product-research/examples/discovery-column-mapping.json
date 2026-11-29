@@ -1,0 +1,32 @@
+{
+  "schema_version": "discovery-column-mapping-v1",
+  "sources": {
+    "shopdora": {
+      "title": ["Title", "Product Name", "Product Title", "商品名", "商品名称", "商品标题", "ชื่อสินค้า"],
+      "product_url": ["Product URL", "Product Link", "商品链接", "ลิงก์สินค้า"],
+      "product_id": ["Product ID", "Item ID", "商品ID"],
+      "shop_id": ["Shop ID", "店铺ID"],
+      "market": ["Market Code", "Region Code", "国家站点代码"],
+      "count": ["30-Day Sales", "Sales (30 Days)", "Sold/Month", "近30天销量", "30天销量", "月销量", "ยอดขาย 30 วัน"],
+      "period": ["Period", "统计窗", "统计周期"],
+      "display_price": ["Price", "Product Price", "展示价", "商品价格", "ราคา"],
+      "currency": ["Currency", "币种"]
+    },
+    "tiktok-keywords": {
+      "keyword": ["Keyword", "Search Keyword", "Search Term", "关键词", "搜索词", "คีย์เวิร์ด", "คำค้นหา"],
+      "market": ["Market Code", "Region Code", "国家站点代码"],
+      "count": ["Search Volume", "Search Volume (Last 30 Days)", "Number of Searches", "搜索量", "近30天搜索量", "ปริมาณการค้นหา"],
+      "period": ["Period", "统计窗", "统计周期"]
+    },
+    "tiktok-products": {
+      "title": ["Title", "Product Name", "Product Title", "商品名", "商品名称", "商品标题", "ชื่อสินค้า"],
+      "product_url": ["Product URL", "Product Link", "商品链接", "ลิงก์สินค้า"],
+      "product_id": ["Product ID", "商品ID"],
+      "market": ["Market Code", "Region Code", "国家站点代码"],
+      "count": ["30-Day Sales", "Units Sold", "Units Sold (Last 30 Days)", "销量", "成交件数", "近30天销量", "จำนวนขาย"],
+      "period": ["Period", "统计窗", "统计周期"],
+      "display_price": ["Price", "Product Price", "展示价", "商品价格", "ราคา"],
+      "currency": ["Currency", "币种"]
+    }
+  }
+}

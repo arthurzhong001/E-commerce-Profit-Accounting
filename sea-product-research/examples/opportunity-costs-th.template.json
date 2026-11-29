@@ -1,0 +1,31 @@
+{
+  "schema_version": "opportunity-costs-v1",
+  "market": "TH",
+  "thresholds": {"min_profit": "0", "min_margin": "0.20"},
+  "cases": [
+    {
+      "id": "replace-with-quote-case-id",
+      "candidate_id": "archived-white-trolley",
+      "study_dir": "../studies/replace-with-study-id",
+      "study_config": "../inputs/target-th.json",
+      "retail_platform": "tiktok",
+      "retail_product_key": null,
+      "retail_sku_id": null,
+      "supplier_offer_id": null,
+      "supplier_sku_id": null,
+      "order_quantity": 10,
+      "retail_price": null,
+      "fx_market_per_cny": null,
+      "supplier_advantage": null,
+      "costs": {
+        "international_freight": null,
+        "last_mile": null,
+        "packaging": null,
+        "duties_and_tax": null,
+        "platform_and_payment": null,
+        "advertising": null,
+        "returns_allowance": null
+      }
+    }
+  ]
+}

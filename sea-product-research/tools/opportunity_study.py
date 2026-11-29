@@ -1,0 +1,330 @@
+"""Collect discovery leads, prepare SKU studies and shortlist verified cost cases."""
+
+import argparse
+import csv
+import json
+import os
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from commerce_research.io import atomic_text, csv_escape
+from commerce_research.study.data_paths import PROJECT_ROOT, data_path
+from commerce_research.study.opportunity import (
+    DISCOVERY_MARKETS, evaluate_cases, load_opportunities, prepare_config, read_json, screen, write_json,
+)
+
+
+FASTMOSS_ENDPOINT = 'https://openapi.fastmoss.com/product/v1/rank/newListed'
+
+
+def collect_fastmoss(args):
+    api_key = os.environ.get('FASTMOSS_API_KEY', '').strip()
+    if not api_key:
+        raise ValueError('缺 FASTMOSS_API_KEY。已有的卖家后台或 Shopdora 导出仍可整理后运行 screen。')
+    filters = {'region': args.region, 'date_info': {'type': 'day', 'value': args.date.isoformat()}}
+    if args.category_id is not None:
+        filters['category_id'] = args.category_id
+    payload = {'filter': filters, 'orderby': [{'field': 'day3_units_sold', 'order': 'desc'}],
+               'page': 1, 'pagesize': args.limit}
+    request = Request(FASTMOSS_ENDPOINT, data=json.dumps(payload).encode('utf-8'),
+                      headers={'Content-Type': 'application/json'}, method='POST')
+    request.add_unredirected_header('Authorization', f'Bearer {api_key}')
+    with urlopen(request, timeout=30) as response:
+        raw = json.load(response)
+    if raw.get('code') != 0 or not isinstance(raw.get('data', {}).get('list'), list):
+        raise ValueError('FastMoss 未返回可用商品列表，请检查账号权限、接口额度或查询参数。')
+
+    raw_path = args.out / 'fastmoss-response.json'
+    rows = []
+    for product in raw['data']['list']:
+        product_id = str(product.get('product_id', ''))
+        if product.get('region') != args.region or not product_id.isascii() or not product_id.isdigit():
+            continue
+        rows.append({
+            'product_id': product_id, 'market': args.region, 'channel': 'tiktok_shop',
+            'title': product.get('title'), 'category': product.get('category'),
+            'period': f'FastMoss 新品榜 {args.date.isoformat()} · 近3天',
+            'units_sold_3d': product.get('day3_units_sold'), 'reported_price': product.get('real_price'),
+            'currency': product.get('currency'), 'evidence_ref': str(raw_path.resolve()) + '#' + product_id,
+        })
+    write_json(raw_path, {'request': payload, 'observed_at': datetime.now(timezone.utc).isoformat(), 'response': raw})
+    write_json(args.out / 'fastmoss-leads.json', {'source': FASTMOSS_ENDPOINT, 'leads': rows})
+    return {'leads': len(rows), 'output': str(args.out.resolve())}
+
+
+def export_csv(path, headers, rows):
+    with atomic_text(path) as output:
+        output.write('\ufeff')
+        writer = csv.writer(output)
+        writer.writerow(headers)
+        writer.writerows([csv_escape(value)[0] for value in row] for row in rows)
+
+
+def csv_amount(value):
+    return Decimal(value) if value is not None else None
+
+
+def discover_skus(args):
+    from commerce_research.study.seller_import import load_seller_snapshots
+    from commerce_research.study.seller_discovery import discover_seller_skus
+
+    snapshots = []
+    for path in dict.fromkeys(path.resolve() for path in args.input):
+        snapshots.extend(load_seller_snapshots(path, market=args.market, platform=args.platform, observed_on=args.observed_on))
+    report = discover_seller_skus(snapshots, market=args.market, platform=args.platform, as_of=args.as_of)
+    fields = ('spec_key', 'status', 'shop_count', 'listing_count', 'active_shop_count',
+              'purchasable_active_shop_count', 'product_signal_shop_count', 'price_shop_count',
+              'price_min', 'price_p25', 'price_median', 'price_p75', 'price_max')
+    headers = ('可比规格', '发现状态', '独立店铺', '商品数', 'SKU近期动销店铺', '同变体有价且动销店铺',
+               '商品级近期动销店铺', '可购价店铺', '最低价', 'P25', '中位价', 'P75', '最高价')
+    export_csv(args.out / 'candidates.csv', headers,
+               ([row.get(field) for field in fields] for row in report['candidates']))
+    queue = list(report['unmatched'])
+    for group in report['candidates']:
+        if group['status'] == 'needs_evidence':
+            queue.extend(dict(row, reason='核对同规格近期动销、独立店铺和常态可购价') for row in group['observations'])
+    review_fields = ('market','platform','observed_on','shop_id','product_id','sku_id','url','title','spec_key',
+                     'variant','product_type','structure','pack_quantity','material','dimensions','price','currency',
+                     'in_stock','price_verified','sales_count','sales_scope','sales_period','shop_location',
+                     'delivery_time','buyer_problem','evidence_ref','sales_raw','source_ref','reason')
+    export_csv(args.out / 'review-queue.csv', review_fields,
+               ([dict(row, market=args.market, platform=args.platform).get(field) for field in review_fields] for row in queue))
+    write_json(args.out / 'discovery.json', report)
+    return {**report['summary'], 'output':str(args.out)}
+
+
+INQUIRY_HEADERS = ('国内到仓上限CNY/销售套', '到仓上限口径', '录入到仓CNY/销售套', '到仓价来源状态',
+                   '报价超过当前上限', '获客上限当地币/成交单', '获客上限口径', '每单销售套数')
+INQUIRY_LABELS = {
+    'retail_price': '保守售价', 'fx_market_per_cny': '汇率', 'order_quantity': '采购销售套数',
+    'supplier_unit_price_cny': '绑定套价', 'china_freight_cny': '整批国内运费',
+    'selling_units_per_order': '每单套数', 'international_freight': '跨境段', 'last_mile': '尾程净额',
+    'packaging': '包材及仓内处理', 'duties_and_tax': '税费', 'platform_and_payment': '平台及支付费',
+    'advertising': '广告及达人获客', 'returns_allowance': '售后损失',
+    'warehouse_handling': '仓内分拣贴单', 'domestic_handoff': '送交分拨',
+}
+
+
+def limit_note(cap):
+    if not cap:
+        return '不适用'
+    labels = {'unavailable':'资料不足', 'shared_ceiling':'共用余额', 'estimate':'情景估算', 'documented':'已录凭据'}
+    parts = [labels[cap['status']]]
+    for field, prefix in [('missing_required','缺'), ('unpriced_costs','还需扣'), ('unverified_inputs','待核')]:
+        if cap[field]:
+            parts.append(prefix + ' ' + '、'.join(INQUIRY_LABELS[k] for k in cap[field]))
+    return '；'.join(parts)
+
+def inquiry_columns(limits):
+    if limits is None:
+        return (None, '不适用', None, None, None, None, '不适用', None)
+    landed, acquisition = limits['landed_cap_cny'], limits['acquisition_cap_per_order']
+    exceeds = {True:'是', False:'否', None:None}[limits['quote_exceeds_ceiling']]
+    quote_status = {'documented':'已录凭据', 'estimate':'情景估算', 'unavailable':'待询价'}
+    return (csv_amount(landed['value']), limit_note(landed), csv_amount(limits['quoted_landed_cny']), quote_status[limits['landed_quote_status']],
+            exceeds, csv_amount(acquisition['value']), limit_note(acquisition), limits['selling_units_per_order'])
+
+
+def cost_row(case):
+    evidence = case['evidence']
+    economics = case['economics']
+    scenario = case['scenario']
+    reference_supplier = case.get('reference_supplier') or {}
+    return (
+        case['candidate_id'], case['name'], case['id'], case['status'], case['market_screen'],
+        scenario['currency'], scenario['order_quantity'], scenario['moq'],
+        economics['inputs'].get('retail_price', {}).get('value'), csv_amount(economics['total_cost_per_unit']),
+        csv_amount(economics['profit_per_unit']), csv_amount(economics['margin']),
+        csv_amount(economics['max_supplier_unit_price_cny']), (economics['remaining_cost_budget'] or {}).get('value'),
+        (evidence.get('retail') or {}).get('url') or (scenario.get('retail_price') or {}).get('evidence_ref'),
+        scenario['retail_sku_id'], case['supplier_url'],
+        scenario['supplier_sku_id'], (evidence.get('quote') or {}).get('evidence_ref'),
+        reference_supplier.get('value'), reference_supplier.get('evidence_ref'),
+        ' / '.join([*case['blockers'],
+                    *(f"{record['field']} {record['reason']}" for record in economics['blockers'])]),
+    ) + inquiry_columns(economics['inquiry']) + (case['supplier_platform'], scenario['purchase_quantity'],
+            scenario['pieces_per_selling_unit'], scenario['leftover_pieces'], case['supplier_option_name'],
+            case['decision']['label'], (case['decision']['trial'] or {}).get('inventory_cash_cny'),
+            (case['decision']['trial'] or {}).get('stop'))
+
+
+def supplier_row(case):
+    scenario = case['scenario']
+    supplier = case['evidence'].get('supplier') or {}
+    quote = case['evidence'].get('quote') or {}
+    facts = case['supplier_facts']
+    def fact(name):
+        item = facts.get(name, {})
+        return f"{item['value']} ({item['status']})" if item.get('value') is not None else None
+    region = quote.get('destination') or {}
+    freight = quote.get('shipping_fee_cny')
+    role = supplier.get('factory_role') or fact('role') or '待核'
+    comparison = case['evidence'].get('comparable')
+    match_status = {True: '已核相符', False: '已核不符', None: '待核'}[comparison]
+    return (case['candidate_id'], case['target_spec'], match_status, case['id'], case['supplier_platform'], fact('supplier_name'), case['supplier_url'],
+            scenario['supplier_offer_id'], scenario['supplier_sku_id'], case['supplier_option_name'], role,
+            supplier.get('factory_evidence') or (facts.get('role') or {}).get('evidence_ref'),
+            scenario.get('moq_pieces'), scenario['purchase_quantity'], scenario['pieces_per_selling_unit'],
+            scenario['order_quantity'], scenario['selling_units_per_order'], scenario['leftover_pieces'],
+            quote.get('goods_amount_cny'), freight if freight is not None else quote.get('reference_shipping_fee_cny'),
+            '已分配仓' if freight is not None else '参考仓' if quote.get('reference_shipping_fee_cny') is not None else '待核',
+            quote.get('delivery_region') or ' '.join(str(region.get(k) or '') for k in ('province','city','district')).strip(),
+            (case['economics']['inquiry'] or {}).get('quoted_landed_cny'), fact('packed_weight_g'), fact('package_dimensions_cm'),
+            fact('dispatch_days'), fact('can_label_orders'), case['fulfillment_route'], quote.get('captured_at'),
+            quote.get('evidence_ref'), quote.get('original_evidence'), ' / '.join(case['blockers']))
+
+
+def decision_row(case):
+    decision = case['decision']
+    limits = decision.get('trial') or {}
+    actual = decision.get('actual') or {}
+    profits = [csv_amount(p['economics']['profit_per_unit']) for p in case['scenarios'].values()]
+    caps = case['scenarios'].get('conservative', case)['economics']['inquiry'] or {}
+    return (case['candidate_id'], case['id'], case['supplier_url'], decision['label'], decision['action'],
+            case['scenario']['currency'], *(profits or [None]*3), csv_amount(decision['landed_cap_cny']),
+            csv_amount(decision['favorable_landed_cap_cny']), csv_amount(decision['acquisition_cap_per_order']), csv_amount(decision['returns_cap_per_unit']),
+            limit_note(caps.get('landed_cap_cny')),limit_note(caps.get('acquisition_cap_per_order')),limit_note(caps.get('returns_cap_per_unit')),limits.get('purchase_pieces'),
+            limits.get('sellable_sets'), limits.get('inventory_cash_cny'), limits.get('batch_variable_outlay'), limits.get('stop'), actual.get('orders'),
+            csv_amount(actual.get('profit')), csv_amount(actual.get('margin')), ' / '.join(decision['blockers']))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    inquiry = commands.add_parser('inquiry', help='反推每销售套到仓价和每成交单获客成本上限')
+    inquiry.add_argument('--input', type=Path, required=True)
+    inquiry.add_argument('--discovery', type=Path, help='取同市场平台、同规格的可购价 P25 试算')
+    inquiry.add_argument('--out', type=Path, required=True)
+    discover = commands.add_parser('discover-skus', help='按同市场卖家样本、规格与动销发现候选')
+    discover.add_argument('--input', type=Path, nargs='+', required=True)
+    discover.add_argument('--market', choices=('TH','MY','PH','ID'), required=True)
+    discover.add_argument('--platform', choices=('shopee','tiktok'), required=True)
+    discover.add_argument('--as-of', type=date.fromisoformat)
+    discover.add_argument('--observed-on', type=date.fromisoformat, help='原表没有日期列时使用的真实观察日')
+    discover.add_argument('--out', type=Path, required=True)
+    from commerce_research.study.discovery_import import DISCOVERY_SOURCES, attach_discovery, import_discovery
+
+    ingest = commands.add_parser('import', help='Import a market-data export for discovery')
+    ingest.add_argument('--input', required=True, type=Path, help='CSV or TSV export')
+    ingest.add_argument('--source', required=True, choices=sorted(DISCOVERY_SOURCES))
+    ingest.add_argument('--market', required=True, choices=sorted(DISCOVERY_MARKETS))
+    ingest.add_argument('--observed-on', required=True, type=date.fromisoformat, help='Date the data was observed, YYYY-MM-DD')
+    ingest.add_argument('--mapping', type=Path, default=PROJECT_ROOT / 'examples/discovery-column-mapping.json')
+    ingest.add_argument('--period', help='Observation window of the imported metric')
+    ingest.add_argument('--out', type=Path)
+
+    attach = commands.add_parser('attach', help='Attach selected discovery rows to one research candidate')
+    attach.add_argument('--input', required=True, type=Path, help='Existing opportunities JSON')
+    attach.add_argument('--snapshot', required=True, type=Path)
+    attach.add_argument('--id', required=True)
+    attach.add_argument('--rows', required=True, type=int, nargs='+')
+    attach.add_argument('--relevance', required=True)
+    attach.add_argument('--out', required=True, type=Path)
+
+    fastmoss = commands.add_parser('collect-fastmoss', help='Fetch one page of official FastMoss new listings')
+    fastmoss.add_argument('--region', choices=sorted(DISCOVERY_MARKETS), required=True)
+    fastmoss.add_argument('--date', type=date.fromisoformat, default=(datetime.now(timezone(timedelta(hours=8))) - timedelta(days=3)).date())
+    fastmoss.add_argument('--category-id', type=int)
+    fastmoss.add_argument('--limit', type=int, choices=range(1, 101), default=20, metavar='1..100')
+    fastmoss.add_argument('--out', required=True, type=Path)
+
+    screening = commands.add_parser('screen', help='Screen a normalized market opportunity file')
+    prepare = commands.add_parser('prepare', help='Generate a targeted browser study configuration')
+    evaluate = commands.add_parser('evaluate', help='Join study evidence with costs and export the shortlist')
+    for command in (screening, prepare, evaluate):
+        command.add_argument('--input', required=True, type=Path)
+        command.add_argument('--out', required=True, type=Path)
+    prepare.add_argument('--id', required=True)
+    prepare.add_argument('--base-config', required=True, type=Path)
+    evaluate.add_argument('--cases', required=True, type=Path)
+
+    args = parser.parse_args()
+    try:
+        if args.command == 'import' and args.out is None:
+            suffix = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+            args.out = Path('imports') / f'{args.source}-{args.market}-{suffix}.json'
+        args.out = data_path(args.out)
+        if args.command == 'inquiry':
+            from commerce_research.study.inquiry import inquiry_batch
+            report = inquiry_batch(args.input, args.discovery)
+            write_json(args.out / 'inquiry.json', report)
+            headers = ('情景', '规格', '市场', '平台', '履约', '币种', '参考售价', *INQUIRY_HEADERS)
+            export_csv(args.out / 'inquiry.csv', headers, (
+                (c['id'], c['spec_key'], report['market'], report['platform'], report['fulfillment'],
+                 c['scenario']['currency'], (c['scenario'].get('retail_price') or {}).get('value'),
+                 *inquiry_columns(c['inquiry'])) for c in report['cases']))
+            result = {'cases':len(report['cases']), 'output':str(args.out)}
+        elif args.command == 'discover-skus':
+            result = discover_skus(args)
+        elif args.command == 'import':
+            if args.out.exists():
+                raise ValueError('导入快照已存在，请使用新路径。')
+            snapshot = import_discovery(args.input, source=args.source, market=args.market,
+                                        observed_on=args.observed_on, mapping_path=args.mapping, period=args.period)
+            write_json(args.out, snapshot)
+            result = {'rows': len(snapshot['rows']), 'output': str(args.out)}
+        elif args.command == 'attach':
+            if args.out.exists():
+                raise ValueError('候选输出已存在，请使用新路径。')
+            document = read_json(args.input)
+            # Preserve relative FastMoss snapshot links when moving the candidate file.
+            for candidate in document.get('candidates', []):
+                for reference in candidate.get('fastmoss_refs', []):
+                    reference['snapshot'] = str((args.input.resolve().parent / reference['snapshot']).resolve())
+            snapshot_path = data_path(args.snapshot)
+            updated = attach_discovery(document, read_json(snapshot_path), candidate_id=args.id,
+                                       row_numbers=args.rows, evidence_path=snapshot_path, relevance=args.relevance)
+            write_json(args.out, updated)
+            result = {'candidate': args.id, 'records': len(set(args.rows)), 'output': str(args.out)}
+        elif args.command == 'collect-fastmoss':
+            result = collect_fastmoss(args)
+        else:
+            source = load_opportunities(args.input)
+            rows = screen(source)
+            if args.command == 'screen':
+                write_json(args.out / 'screen.json', {'market': source['market'], 'rows': list(rows.values())})
+                export_csv(args.out / 'screen.csv', ('候选编号', '名称', '买家问题', '目标规格', '状态', '需求证据数', '待补项'), (
+                    (key, row['candidate']['name'], row['candidate']['buyer_problem'], row['candidate']['target_spec'],
+                     row['status'], row['accepted_demand_signals'], ' / '.join(row['blockers']))
+                    for key, row in rows.items()
+                ))
+                result = {'market': source['market'], 'candidate_statuses': dict(Counter(row['status'] for row in rows.values()))}
+            elif args.command == 'prepare':
+                config = prepare_config(read_json(args.base_config), source['market'], rows[args.id])
+                if args.out.exists():
+                    raise ValueError('配置输出已存在，请使用新路径保留原研究记录。')
+                write_json(args.out, config)
+                result = {'config': str(args.out.resolve()), **{field: config[field] for field in
+                           ('retail_targets', 'supplier_targets', 'purchase_targets') if field in config}}
+            else:
+                summary = evaluate_cases(rows, source['market'], read_json(args.cases), args.cases.resolve().parent)
+                write_json(args.out / 'results.json', summary)
+                headers = ('候选编号', '商品', '核价编号', '状态', '市场初筛', '币种', '首批数量', 'MOQ', '拟售价',
+                           '单件变动成本', '单件贡献利润', '贡献率', '最高采购单价CNY', '未录成本剩余预算', '零售链接', '零售SKU',
+                           '货源链接', '货源SKU', '报价证据', '外部参照单价CNY', '外部参照来源', '待补项', *INQUIRY_HEADERS,
+                           '采购平台','采购件数','每套采购件数','余件','采购选项','行动分级','首批货款及国内运费CNY','试卖停止条件')
+                export_csv(args.out / 'supplier-quotes.csv',
+                    ('候选','目标销售规格','规格核对','核价情景','平台','供应商','货源链接','货号','SKU','选项','货源身份','身份依据','起订采购件数','采购件数',
+                     '每套采购件数','可售套数','每单套数','余件','整批货款CNY','整批国内运费CNY','运费口径','目的地区',
+                     '每套到仓CNY','单包毛重g','包装三边cm','交期天','逐单贴单','履约路线','报价时间','报价证据','原件','待补项'),
+                    map(supplier_row, summary['cases']))
+                export_csv(args.out / 'cost-cases.csv', headers, map(cost_row, summary['cases']))
+                export_csv(args.out / 'shortlist.csv', headers, map(cost_row, summary['shortlist']))
+                export_csv(args.out / 'decisions.csv',
+                    ('候选','货源情景','商品链接','行动分级','下一步或重算条件','当地币','保守贡献/套','基准贡献/套',
+                     '乐观贡献/套','保守或当前到仓上限CNY/套','有利到仓上限CNY/套','获客上限当地币/单','售后损失上限当地币/套',
+                     '到仓上限口径','获客上限口径','售后上限口径','首批采购件数','可售套数','首批货款及国内运费CNY','首批售完预计变动支出当地币','停止条件','已结清订单数','实单贡献合计',
+                     '实单贡献率','待核项'), map(decision_row, summary['cases']))
+                result = {'cases': len(summary['cases']), 'ready': len(summary['shortlist']),
+                          'decisions': dict(Counter(row['decision']['label'] for row in summary['cases'])), 'output': str(args.out.resolve())}
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,0 +1,29 @@
+{
+  "schema_version": "sourcing-inquiry-v1",
+  "market": "TH",
+  "platform": "tiktok",
+  "fulfillment": "中国发泰国标准直邮",
+  "thresholds": {"min_profit": "0", "min_margin": "0.20"},
+  "cases": [
+    {
+      "id": "conservative",
+      "spec_key": "替换为发现报告中的完整规格",
+      "scenario": {
+        "selling_units_per_order": 1,
+        "order_quantity": null,
+        "fx_market_per_cny": null,
+        "supplier_unit_price_cny": null,
+        "costs": {
+          "china_freight_cny": null,
+          "international_freight": null,
+          "last_mile": null,
+          "packaging": null,
+          "duties_and_tax": null,
+          "platform_and_payment": null,
+          "advertising": null,
+          "returns_allowance": null
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schema_version":"product-study-v1",
+  "name":"泰国厨房及柜内收纳架",
+  "market":"TH",
+  "family":"kitchen-storage-rack",
+  "top_n":10,
+  "sales_period":"lifetime",
+  "sales_period_by_platform":{"shopee":"lifetime","tiktok":"platform_display_total"},
+  "ranking_scope":"固定泰语关键词搜索结果集合的可见累计销量；不等同全泰国完整类目榜单",
+  "keywords":["ชั้นวางของในครัว","ที่จัดระเบียบใต้อ่างล้างจาน"],
+  "include_title_pattern":"ครัว|อ่างล้าง|ใต้อ่าง|ตู้|kitchen|under.?sink|cabinet",
+  "exclude_title_pattern":"โทรศัพท์|แปรงแต่งหน้า|รองเท้า|phone holder|makeup|shoe rack",
+  "supplier_keyword":"厨房 收纳架",
+  "max_cards_per_search":60,
+  "supplier_candidates_per_product":5,
+  "quote_quantities":[10],
+  "warehouse":{
+    "mode":"official_transfer_warehouse_reference",
+    "province":"广东省","city":"东莞市","district":"洪梅镇",
+    "reference_name":"TikTok东莞自建分拨中心",
+    "reference_address":"广东省东莞市洪梅镇望沙路115号易商物流园",
+    "reference_destination_verified":true,
+    "assignment_verified":false,
+    "official_transfer_cities":["东莞","义乌","泉州","上海","香港"],
+    "source":"https://seller.tiktokglobalshop.com/university/essay?knowledge_id=6632430865942273&identity=1",
+    "official_page_updated":"2026-11-09",
+    "note":"按官方东莞洪梅转运仓地区查询参考国内运费，非已分配给本店的仓。实际送仓以面单为准，普通转运仓不默认接收批量库存。"
+  },
+  "fx":{"thb_per_cny":null,"observed_at":null,"source":null},
+  "platforms":{
+    "shopee":{"search_template":"https://shopee.co.th/search?keyword={keyword}&sortBy=sales&page=0","container_selectors":[".shopee-search-item-result__items"]},
+    "tiktok":{"search_template":"https://shop.tiktok.com/th/s?q={keyword}","container_selectors":["[data-e2e='search-product-list']","[data-testid='search-product-list']","[class*='SearchProductList']"]}
+  }
+}
