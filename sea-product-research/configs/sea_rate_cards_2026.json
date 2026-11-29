@@ -122,11 +122,11 @@
       "cod_and_return_rate": "0.04",
       "unrecoverable_return_cost_ratio": "0.80",
       "tax_rule": {
-        "mode": "lvg_included_under_threshold",
+        "mode": "buyer_checkout_addon",
         "lvg_rate": "0.10",
         "lvg_threshold_local": "500",
         "high_value_tax_rate": "0.15",
-        "note": "马来西亚对<=500 MYR跨境低值商品征收10% LVG销售税；华人比例高，中英文适配最容易。"
+        "note": "马来西亚对<=500 MYR跨境低值商品征收10% LVG销售税（平台默认在买家结账页向买家另收，且佣金已含8% SST，卖家税前挂牌价不重复扣10%）；华人比例高，中英文适配最容易。"
       },
       "shipping_seller_cny": {
         "first_weight_g": 50,
@@ -252,9 +252,9 @@
       "cod_and_return_rate": "0.025",
       "unrecoverable_return_cost_ratio": "0.80",
       "tax_rule": {
-        "mode": "gst_included",
+        "mode": "buyer_checkout_addon",
         "gst_rate": "0.09",
-        "note": "新加坡客单价最高、退货率极低（线上支付为主，几乎无COD拒收），对全额低值进口商品征收9% GST，适合高溢价品质轻小件。"
+        "note": "新加坡客单价最高、退货率极低（线上支付为主，几乎无COD拒收）；9% OVR GST由平台在买家结账页另收且佣金已含税，卖家税前挂牌价不重复扣9%，非常适合高溢价品质轻小件。"
       },
       "shipping_seller_cny": {
         "first_weight_g": 50,

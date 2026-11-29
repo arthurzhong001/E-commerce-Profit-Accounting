@@ -583,9 +583,19 @@ function collectPage(task, expectedUrl) {
   } else if (task.kind === 'detail' && task.platform === 'shopee') {
     const pdp = shopeeEmbeddedPdp();
     capture.responses = pdp ? [pdp] : [];
+    const bodySample = text(document.querySelector('main') || document.body).slice(0, 6000);
+    const priceMatch = bodySample.match(/(?:S\$|฿|₱|RM|Rp|₫)\s*[\d,.]+(?:\s*[-~]\s*(?:S\$|฿|₱|RM|Rp|₫)?\s*[\d,.]+)?|[\d,.]+\s*₫(?:\s*[-~]\s*[\d,.]+\s*₫)?/);
+    const variantButtons = [...document.querySelectorAll('button.product-variation,[class*="product-variation"],section button[aria-label]')]
+      .map(node => text(node))
+      .filter(v => v && v.length <= 80 && !/^(加入购物车|立即购买|add to cart|buy now|chat now|follow|share)$/i.test(v))
+      .slice(0, 40);
+    const uniqueVariants = [...new Set(variantButtons)];
     capture.retail_dom = {
-      title: text(document.querySelector('h1')).slice(0, 500),
+      title: (text(document.querySelector('h1')) || document.title).slice(0, 500),
       image_url: publicImage(document.querySelector('meta[property="og:image"]')?.content),
+      visible_price_text: priceMatch ? priceMatch[0].replace(/\s+/g, ' ').trim() : null,
+      price_is_unverified_range: Boolean(priceMatch && /[-~]/.test(priceMatch[0])) || (!pdp && uniqueVariants.length > 1),
+      variant_buttons: uniqueVariants,
       source_scope: 'public_listing_display',
     };
     capture.images = capture.retail_dom.image_url ? [capture.retail_dom.image_url] : [];

@@ -239,6 +239,8 @@ def _handle_calc_sku(args):
                 supplier_piece_price_cny=args.cost_cny,
                 weight_g=args.weight_g,
                 retail_price_local=price,
+                price_confidence=args.price_confidence,
+                product_name=args.name,
                 dimensions_cm=dims,
                 pieces_per_selling_unit=args.pack_pieces,
                 selling_units_per_order=args.units_per_order,
@@ -264,8 +266,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
 
-    # 1. New primary Agent commands: quick-screen, calc-sku, search-yiwugo, fetch-yiwugo, browser-open, browser-capture, fetch-fx
-    qs = commands.add_parser('quick-screen', help='一键批量测算五国(TH/MY/VN/PH/SG)×双平台(TikTok/Shopee)全链路跨境利润与轻小件评级')
+    # 1. Core Agent commands: quick-screen, calc-sku, search-suppliers, search-baidu-b2b, search-yiwugo, fetch-yiwugo, browser-open, browser-capture, diagnostics, fetch-fx
+    qs = commands.add_parser('quick-screen', help='一键批量测算五国(TH/MY/VN/PH/SG)×双平台(TikTok/Shopee)全链路跨境利润、公式拆解与无利润归因')
     qs.add_argument('--input', type=Path, required=True, help='quick-screen-v1 JSON 或候选商品 CSV/TSV')
     qs.add_argument('--out', type=Path, required=True, help='输出报告目录')
     qs.add_argument('--markets', nargs='+', choices=ALL_MARKETS, help='限定测算的国家站点')
@@ -275,18 +277,19 @@ def main(argv=None):
     qs.add_argument('--live-fx', action='store_true', help='联网拉取最新实时汇率（离线自动回退内置参考汇率）')
     qs.add_argument('--rate-cards', type=Path, help='自定义费率配置文件路径')
 
-    calc = commands.add_parser('calc-sku', help='无需建文件，命令行直接速算单品在东南亚五国双平台的售价、藏价运费、税费与净利')
-    calc.add_argument('--name', default='待测选品', help='商品名称')
-    calc.add_argument('--cost-cny', required=True, help='1688/义乌购单件拿货价(CNY)')
+    calc = commands.add_parser('calc-sku', help='无需建文件，命令行直接速算单品在东南亚五国双平台的售价、藏价运费、税费、计算公式与净利')
+    calc.add_argument('--name', default='待测选品', help='商品名称（同时用于自动识别特货/FDA认证/标品耗材风险）')
+    calc.add_argument('--cost-cny', required=True, help='1688/爱采购/义乌购单件拿货价(CNY)')
     calc.add_argument('--weight-g', type=float, required=True, help='单件含包装实重(克)')
     calc.add_argument('--dims', help='单件包装长x宽x高(厘米)，如 15x10x4')
     calc.add_argument('--market', choices=ALL_MARKETS, help='指定单一国家（省略则一次横评五国）')
     calc.add_argument('--platform', choices=('tiktok', 'shopee'), help='指定单一平台（省略则同时对比 TikTok 与 Shopee）')
-    calc.add_argument('--retail-price', help='当地币种实测竞品售价（省略则自动反推达到目标净利率的最低售价）')
+    calc.add_argument('--retail-price', help='当地币种实测竞品售价或区间（省略则自动反推达到目标净利率的最低售价）')
+    calc.add_argument('--price-confidence', choices=('verified_variant', 'unverified_range', 'simulated_target'), help='售价证据可信度')
     calc.add_argument('--pack-pieces', type=int, default=1, help='每销售套含几个采购件')
     calc.add_argument('--units-per-order', type=int, default=1, help='每笔买家订单平均购买套数')
     calc.add_argument('--moq', type=int, default=10, help='供应商起订件数')
-    calc.add_argument('--supplier-platform', choices=('1688', 'yiwugo'), default='1688')
+    calc.add_argument('--supplier-platform', choices=('1688', 'baidu_b2b', 'yiwugo'), default='1688')
     calc.add_argument('--supplier-province', help='供应商所在省份（如 浙江 / 广东，用于自动匹配义乌仓或东莞仓国内运费）')
     calc.add_argument('--warehouse', choices=('auto', 'yiwu', 'dongguan'), default='auto')
     calc.add_argument('--has-battery', action='store_true', help='含电特货')
@@ -295,13 +298,31 @@ def main(argv=None):
     calc.add_argument('--rate-cards', type=Path)
     calc.add_argument('--out', type=Path, help='可选保存 JSON 结果路径')
 
-    yw_search = commands.add_parser('search-yiwugo', help='免浏览器直接检索义乌购工厂货源与起批价')
+    sup_all = commands.add_parser('search-suppliers', help='国内全网工厂比价（同步抓取 1688 + 百度爱采购[搜好货/慧聪/工厂直供] + 义乌购，输出最低单价榜、低起订榜与连通性报告）')
+    sup_all.add_argument('--keyword', nargs='+', required=True, help='1~3 个中文工厂采购关键词')
+    sup_all.add_argument('--out', type=Path, required=True, help='输出比价报告目录（生成 suppliers-comparison.md/.csv/.json）')
+    sup_all.add_argument('--include-pattern', help='标题必含正则（如 套装|10件）')
+    sup_all.add_argument('--exclude-pattern', help='标题排除正则（如 定制专拍|定金）')
+    sup_all.add_argument('--max-price', type=float, default=150.0, help='最高合理单价上限 CNY（排除大型机械）')
+    sup_all.add_argument('--min-price', type=float, help='最低合理单价下限 CNY（低于此值归入疑似配件引流区）')
+    sup_all.add_argument('--limit', type=int, default=20, help='每个货源平台抓取条数上限')
+    sup_all.add_argument('--skip-1688', action='store_true', help='跳过本机浏览器 1688 抓取，仅跑免登录的百度爱采购+义乌购')
+    sup_all.add_argument('--port', type=int, default=9222, help='本机 Chrome/Edge CDP 端口')
+    sup_all.add_argument('--wait-for-human', type=int, default=90, help='1688 需扫码登录时等待人工操作秒数')
+
+    b2b_search = commands.add_parser('search-baidu-b2b', help='免浏览器免登录检索百度爱采购全国源头工厂报价（聚合搜好货/卓采汇/慧聪/找商网）')
+    b2b_search.add_argument('--keyword', required=True, help='中文采购搜索词')
+    b2b_search.add_argument('--page', type=int, default=1)
+    b2b_search.add_argument('--limit', type=int, default=25)
+    b2b_search.add_argument('--out', type=Path, help='可选输出 JSON 路径')
+
+    yw_search = commands.add_parser('search-yiwugo', help='免浏览器直接检索义乌购工厂货源与起批价（自动获取 CSRF JSON 接口）')
     yw_search.add_argument('--keyword', required=True, help='中文采购搜索词')
     yw_search.add_argument('--page', type=int, default=1)
     yw_search.add_argument('--limit', type=int, default=20)
     yw_search.add_argument('--out', type=Path, help='可选输出 JSON 路径')
 
-    yw_detail = commands.add_parser('fetch-yiwugo', help='免浏览器读取义乌购商品详情、真实规格 SKU 价格与库存')
+    yw_detail = commands.add_parser('fetch-yiwugo', help='免浏览器读取义乌购商品详情、真实规格 SKU 价格、起订量与库存')
     yw_detail.add_argument('--target', required=True, help='义乌购商品详情 URL 或数字编号')
     yw_detail.add_argument('--out', type=Path, help='可选输出 JSON 路径')
 
@@ -311,15 +332,21 @@ def main(argv=None):
     b_open.add_argument('--headless', action='store_true')
     b_open.add_argument('--url', help='启动时打开的初始网址')
 
-    b_cap = commands.add_parser('browser-capture', help='通过本机 Chrome/Edge CDP 自动打开并提取 Shopee/TikTok/1688 搜索页或详情页数据')
+    b_cap = commands.add_parser('browser-capture', help='通过本机 Chrome/Edge CDP 复用单标签页并拦截底层 XHR 提取 Shopee/TikTok/1688 搜索页或详情变体价')
     b_cap.add_argument('--url', help='直接指定目标页面 URL')
     b_cap.add_argument('--search-platform', choices=('shopee', 'tiktok', '1688'), help='或按平台+关键词自动拼装搜索 URL')
     b_cap.add_argument('--market', choices=ALL_MARKETS, help='市场代码（TH/MY/VN/PH/SG）')
     b_cap.add_argument('--keyword', help='搜索关键词')
     b_cap.add_argument('--port', type=int, default=9222)
     b_cap.add_argument('--wait-seconds', type=float, default=4.5)
+    b_cap.add_argument('--wait-for-human', type=int, default=90, help='遇到登录或安全验证时等待人工在浏览器窗口完成的最长秒数（设 0 则立即返回）')
     b_cap.add_argument('--max-cards', type=int, default=40)
     b_cap.add_argument('--out', type=Path, help='保存采集结果 JSON 路径')
+
+    diag_cmd = commands.add_parser('diagnostics', help='查看近期各平台抓取成功/失败/拦截诊断汇总与排查日志')
+    diag_cmd.add_argument('--limit', type=int, default=50)
+    diag_cmd.add_argument('--since-minutes', type=int, default=180)
+    diag_cmd.add_argument('--out', type=Path, help='可选保存诊断 JSON 路径')
 
     fx_cmd = commands.add_parser('fetch-fx', help='拉取人民币兑东南亚各国货币最新参考汇率')
     fx_cmd.add_argument('--out', type=Path, default=Path('fx/latest'))
@@ -380,6 +407,27 @@ def main(argv=None):
             result = _handle_quick_screen(args)
         elif args.command == 'calc-sku':
             result = _handle_calc_sku(args)
+        elif args.command == 'search-suppliers':
+            from commerce_research.collectors.supplier_aggregator import export_suppliers_comparison, search_all_suppliers
+            sup_report = search_all_suppliers(
+                args.keyword,
+                include_pattern=args.include_pattern,
+                exclude_pattern=args.exclude_pattern,
+                max_unit_price_cny=args.max_price,
+                min_credible_price_cny=args.min_price,
+                limit_per_platform=args.limit,
+                include_1688=(not args.skip_1688),
+                cdp_port=args.port,
+                wait_for_human_seconds=args.wait_for_human,
+            )
+            result = export_suppliers_comparison(sup_report, data_path(args.out))
+        elif args.command == 'search-baidu-b2b':
+            from commerce_research.collectors.baidu_b2b_client import search_baidu_b2b
+            result = search_baidu_b2b(args.keyword, page=args.page, limit=args.limit)
+            if args.out:
+                out_p = data_path(args.out)
+                json_file(out_p, result)
+                result = {'keyword': args.keyword, 'count': result['count'], 'output': str(out_p), 'items': result['items'][:5]}
         elif args.command == 'search-yiwugo':
             from commerce_research.collectors.yiwugo_client import search_yiwugo
             result = search_yiwugo(args.keyword, page=args.page, limit=args.limit)
@@ -407,16 +455,39 @@ def main(argv=None):
                     raise ValueError('Shopee/TikTok 搜索需指定 --market (如 TH/MY/VN/PH/SG)')
                 target_url = build_search_url(args.search_platform, args.market or 'TH', args.keyword)
             result = capture_url_via_cdp(
-                target_url, market=args.market, port=args.port, wait_seconds=args.wait_seconds, max_cards=args.max_cards,
+                target_url,
+                market=args.market,
+                port=args.port,
+                wait_seconds=args.wait_seconds,
+                wait_for_human_seconds=args.wait_for_human,
+                max_cards=args.max_cards,
             )
             if args.out:
                 out_p = data_path(args.out)
                 json_file(out_p, result)
                 cards_count = len((result.get('capture') or {}).get('cards') or [])
-                result = {
+                summary_out = {
                     'status': (result.get('capture') or {}).get('status') or result.get('status'),
+                    'platform': result.get('platform'),
                     'market': result.get('market'),
                     'cards_captured': cards_count,
+                    'output': str(out_p),
+                }
+                if result.get('extracted_product'):
+                    summary_out['extracted_product'] = result['extracted_product']
+                if result.get('action_required'):
+                    summary_out['action_required'] = result['action_required']
+                result = summary_out
+        elif args.command == 'diagnostics':
+            from commerce_research.diagnostics import summarize_diagnostics
+            result = summarize_diagnostics(limit=args.limit, since_minutes=args.since_minutes)
+            if args.out:
+                out_p = data_path(args.out)
+                json_file(out_p, result)
+                result = {
+                    'log_file': result['log_file'],
+                    'events_analyzed': result['events_analyzed'],
+                    'platforms': result['platforms'],
                     'output': str(out_p),
                 }
         elif args.command == 'fetch-fx':

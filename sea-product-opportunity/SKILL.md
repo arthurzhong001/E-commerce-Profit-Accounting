@@ -1,84 +1,94 @@
 ---
 name: sea-product-opportunity
-description: 面向东南亚跨境直邮五国（泰 TH、马 MY、越 VN、菲 PH、新 SG）的小资金轻小件选品与全链路利润核算 Skill。支持从 Shopee、TikTok Shop（及 Kalodata/FastMoss/Shopdora 导出或本机 Chrome/Edge CDP）发现动销商品，去义乌购和 1688 匹配源头工厂报价，自动按实重/体积重、义乌仓与东莞深圳仓国内段、跨境藏价运费、2026 各国进口税费、平台佣金（常态全费率 vs 新店免佣期）、广告达人及 COD 退货损耗筛出真正有利润的商品。
+description: 面向东南亚跨境直邮五国（泰 TH、马 MY、越 VN、菲 PH、新 SG）的小资金轻小件选品、国内全网工厂比价（1688 + 百度爱采购[搜好货/慧聪/工厂直供] + 义乌购）与 2026 全链路利润核算 Skill。内置单标签页复用与底层 XHR 变体价格提取、交互式人工验证等待、运行诊断日志、逐项算账公式拆解与无利润死因归因。
 ---
 
-# 东南亚跨境选品与全链路核利（通用 Agent 执行指南）
+# 东南亚跨境选品、全网工厂比价与全链路核利（通用 Agent 执行指南）
 
 ## 1. 定位项目与跨平台命令入口
 
 先读 [运行与命令手册](references/runtime.md) 和 [2026 东南亚五国市场与个体户入驻速查](references/sea-market-playbook-2026.md)。
 
-在仓库内定位 `sea-product-research` 目录（零第三方 pip 依赖，Python 3.10+ 开箱即用）：
+在仓库内定位 `sea-product-research` 目录（零第三方 `pip` 依赖，Python 3.10+ 开箱即用）：
 - **Windows PowerShell / Codex**：`.\sea-product-research\scripts\research.ps1 <子命令> ...`
 - **Windows CMD**：`sea-product-research\scripts\research.cmd <子命令> ...`
 - **macOS / Linux / WSL / Git Bash**：`./sea-product-research/scripts/research.sh <子命令> ...`
-- **任意环境通用 Python 入口**：`PYTHONPATH=sea-product-research python -m commerce_research <子命令> ...`
+- **通用 Python 入口**：`PYTHONPATH=sea-product-research python -m commerce_research <子命令> ...`
 
-所有输出报告默认保存在同级 `sea-product-research-data/`（自动创建），也可通过 `--out` 传入任意绝对路径，或设置 `SEA_RESEARCH_DATA_DIR`。
+所有输出报告与运行诊断日志（`logs/agent-runs.jsonl`）默认保存在同级 `sea-product-research-data/`（自动创建），也可通过 `--out` 指定路径。
 
 ---
 
-## 2. 选品前置铁律（算账前先排雷）
+## 2. 选品前置铁律（算账前先排雷，避开必亏坑）
 
-针对**小资金起步、不做重资产海外本土仓、支持个体工商户/中小卖家跨境直邮**的场景，严格执行四条过滤红线：
+针对**小资金起步、不做重资产海外本土仓、支持个体工商户/个人小卖家跨境直邮**的场景，选品立项阶段必须严格执行以下四条红线：
 
-1. **锁定跨境直邮五国**：聚焦 **菲律宾 `PH`、马来西亚 `MY`、新加坡 `SG`、泰国 `TH`、越南 `VN`**，主攻 **TikTok Shop 跨境 POP** 与 **Shopee 跨境直邮 (SLS)**。**自动排除印尼 `ID`**（印尼严控跨境直邮且强制 SNI/BPOM/Halal 认证）。
-2. **严选黄金轻小件，淘汰大泡货**：
-   - 优先筛选 **含包装实重 <= 300g（放宽上限 <= 800g）**、包装紧凑（体积重 `长×宽×高/6000` 不超过实重 1.4 倍）、国内拿货价 ¥2–¥25 且海外零售价可达人民币货值 **4 倍–7 倍** 的细分刚需/痛点改良款。
-   - 遇到收纳柜、多层塑料架、大体积家纺等“大泡货”，跨境空陆运按体积重计费必亏，直接淘汰（留给海运整柜本土店）。
-3. **避开新手高危认证与禁限品**：优先做普通百货、宠物非食品配件、车载小配件、桌面收纳、手工文具、服饰配饰、五金小工具；避开带插头强电小家电（泰国 TISI / 马来 SIRIM）、入口食品保健品与涂抹美妆（各国 FDA）、纯电池/充电宝及航空禁运液体喷雾；带磁/内置纽扣小电池/膏体必须勾选特货标识（运费上浮约 30%）。
-4. **区分真实近期动销与累计老爆款**：优先找近 7–30 天内多家店铺有真实增量成交、或差评集中反映某个具体规格缺陷（如尺寸偏小、易断、缺配件）的细分款，避免只看累计几万销量的红海低价引流款。
+1. **锁定跨境直邮五国**：聚焦 **菲律宾 `PH`、马来西亚 `MY`、新加坡 `SG`、泰国 `TH`、越南 `VN`**，主攻 **TikTok Shop 跨境 POP** 与 **Shopee 跨境直邮 (SLS)**。**自动排除印尼 `ID`**（严控跨境直邮且强制 SNI/BPOM/Halal 认证）。
+2. **锁定 30g–250g 非标视觉痛点轻小件，严禁碰“海运标品耗材”**：
+   - **优先靶心**：含包装实重 **30g–250g**（放宽上限 <= 600g）、无电无液体无强磁、包装扁平紧凑（体积重 `长×宽×高/6000` <= 实重 1.35 倍）、国内源头厂拿货 **¥2–¥15** 且海外能卖到货值 **4.5 倍–8 倍** 的**非标功能小工具/组合套装**（如：无电美发造型配件套组、宠物非食品美容/清洁配件、车载卡扣收纳小件、缝纫手作工具包、箱包鞋履改良配件、桌面精密理线/支架）。
+   - **必亏黑名单 A（海运整柜标品耗材）**：抽纸、湿巾、蒸汽眼罩、垃圾袋、洗脸巾、一次性口罩、普通衣架、大塑料收纳箱。此类商品货值低、抛重大，早已被海外本土仓整柜海运大卖压到极致低价，跨境空陆直邮单件运费占比超 40%，**必亏无疑，选品时直接跳过**。
+3. **避开 FDA/HSA/TISI 强监管与航空敏感特货**：
+   - **必拒黑名单 B（强监管准入）**：美白牙贴、祛斑防晒涂抹护肤美妆（涉东盟化妆品指令 ACD / 新加坡 HSA / 各国 FDA 成分备案）、入口食品/保健品/宠物粮、美瞳隐形眼镜、母婴奶嘴入口件、220V 带插头强电小家电（泰 TISI / 马 SIRIM）。
+   - **必拒黑名单 C（航空禁限与高运费特货）**：自发热铁粉包（蒸汽眼罩/暖宝宝）、纯电池/充电宝、压缩喷雾/香水/胶水。
+4. **区分真实近期动销与引流低价变体**：多变体商品常把“单只替换配件”挂最低价引流，核价必须对齐**同规格完整销售套**的可购变体价，绝不能拿配件引流价或未核实的价格区间直接当盈利依据。
 
 ---
 
 ## 3. 标准四步执行 SOP
 
-### Step 1：采集东南亚在售卖家、价格带与需求线索
+### Step 1：浏览器预热与东南亚在售竞品/变体价采集
 
-按当前环境具备的条件按优先级选用（可组合）：
+1. **本机持久化浏览器预热（推荐首次执行）**：
+   - 运行 `browser-open --port 9222` 启动或附着本机 Chrome / Edge（独立持久化目录 `sea-product-research-data/browser-profile`，登录一次长期有效）。
+   - 若同时有 Kalodata / FastMoss / Shopdora 导出 CSV，优先用 `import` 与 `discover-skus` 批量导入。
+2. **采集 Shopee / TikTok 搜索页与商品详情真实变体价**：
+   - 搜索页：`browser-capture --search-platform tiktok --market SG --keyword "hair styling comb set" --out captures/sg-tiktok-search.json`
+   - 详情页（自动拦截 Shopee `/api/v4/pdp/get_pc` 底层 XHR 与 TikTok 路由数据，直接在返回 JSON 的 `extracted_product.variants` 输出每个 SKU 的精确售价、库存和销量）：
+     `browser-capture --url "https://shopee.sg/product/270410948/26300113608" --out captures/sg-shopee-pdp.json`
+   - **登录与人机验证合规处理**：`browser-capture` 默认开启 `--wait-for-human 90` 且复用单一标签页。若触发登录或人机滑块，脚本会自动激活本机浏览器窗口并静默等待最多 90 秒供用户本人手动完成，完成后自动继续提取。**严禁任何自动点击/破解/绕过验证码行为**；若超时未完成，如实记录为异常平台并告知用户。
 
-- **方式 A（有选品软件导出表时优先，最快最准）**：读取用户提供的 Kalodata、FastMoss、Shopdora（虾朵拉）或卖家中心导出的 CSV/TSV：
-  - 运行 `import --source kalodata|fastmoss-csv|shopdora|tiktok-products|tiktok-keywords` 归档标准快照；
-  - 或运行 `discover-skus --market <TH|MY|VN|PH|SG> --platform <tiktok|shopee> --input <导出表.csv>` 自动聚合各店同规格近期动销与可购价格四分位（P25/中位数/P75）。
-- **方式 B（本机 Chrome / Microsoft Edge 自动 CDP 采集，无需装 Playwright）**：
-  - 先运行 `browser-open --port 9222` 调起本机持久化研究浏览器；
-  - 运行 `browser-capture --search-platform tiktok --market PH --keyword "<当地搜索词>" --out captures/ph-search.json`（或传入具体商品详情 `--url`）自动抓取搜索卡片、售价、销量与变体 SKU。
-  - **合规边界**：若返回 `login_required` 或 `verification_required`，**严禁尝试自动破解验证码或绕过风控**；直接告知用户在已打开的本机浏览器窗口完成登录或滑块验证，确认恢复后再重跑 `browser-capture`。
-- **方式 C（快速探索）**：若仅做早期品类空间试算，可先用公开检索获取目标市场主流零售价区间，并在下一步用 `--simulate-missing` 反推五国达标售价。
+### Step 2：国内全网源头工厂比价（严禁只抓单一平台！）
 
-### Step 2：在义乌购与 1688 寻找源头工厂同款并核对采购规格
+**核心原则**：绝不能只看义乌购一家（义乌商贸城档口常有 100–200 套高起订或二批价）。对每个候选品类，**必须执行 `search-suppliers` 横扫全网源头工厂，比出最低单价与最低起批门槛**：
 
-1. **义乌购免浏览器直连检索（零门槛首选）**：
-   - 搜索工厂货源：`search-yiwugo --keyword "宠物 指甲剪" --limit 15 --out sourcing/yiwugo-search.json`
-   - 读取具体商品真实 SKU 阶梯价、起订量与库存：`fetch-yiwugo --target <商品URL或编号> --out sourcing/yiwugo-detail.json`
-2. **1688 搜索与详情提取**：
-   - 使用 1–3 个简短精准的中文工厂词（如 `"不锈钢宠物指甲剪"`、`"车载出风口手机支架"`），运行 `browser-capture --search-platform 1688 --keyword "..."` 获取去重排优后的货源链接，再对入选详情页运行 `browser-capture --url https://detail.1688.com/offer/<货号>.html`。
-3. **关键规格对齐（必做）**：
-   - 核对海外售卖的一套包含几个采购件（`pieces_per_selling_unit`，例如海外按“3个装”卖而 1688 按“单个”报价，则填 `3`）。
-   - 记录或合理估算单件**含包装实重 `weight_g`**、**外包装三边 `dimensions_cm` `[长, 宽, 高]`**、**起订量 `moq_pieces`**、以及**发货省份 `supplier_province`**（江浙沪货源系统自动走**义乌集运仓**，广东/福建货源自动走**东莞/深圳集运仓**）。
+```powershell
+.\sea-product-research\scripts\research.ps1 search-suppliers `
+  --keyword "蓬松造型梳套装" "美发梳子发夹套装" `
+  --include-pattern "梳|发夹" `
+  --out sourcing/comb-suppliers
+```
 
-### Step 3：一键全链路五国双平台核利初筛（`calc-sku` / `quick-screen`）
+- 该命令一次性同步采集并去重比价三大国内货源池：
+  1. **1688 源头厂/跨境专供**（通过本机 Chrome/Edge CDP，支持一件代发与 2 件起批源头厂；若无图形界面才加 `--skip-1688` 并必须在报告说明）；
+  2. **百度爱采购全国工厂库**（免浏览器免验证直连，聚合**搜好货、卓采汇、慧聪网、一呼百应、找商网**及全国产业带源头工厂直供价与起订量）；
+  3. **义乌购 (yiwugo.com)**（自动握手 CSRF JSON 搜索接口 + 自动点进前排详情补抓真实起订量与 SKU 价）。
+- 自动剔除低于同批中位价 35% 的**疑似配件/样品引流价**，同时输出 **《全网最低进货单价榜》** 与 **《小资金最低起批门槛榜》**（`suppliers-comparison.md` / `.csv`），从中挑选**同规格单价最低**和**首批起订金最低（优选 <= ¥300）**的货源进入下一步算账。
 
-- **单品即席速算（免建文件）**：
-  ```powershell
-  .\sea-product-research\scripts\research.ps1 calc-sku --name "防飞溅宠物指甲剪" --cost-cny 3.80 --weight-g 90 --dims 15x8x2.2 --supplier-province 浙江
-  ```
-  省略 `--market` 与 `--retail-price` 时，直接输出该单品在 **5 国 × 2 平台（共 10 个渠道）达到 18% 净利率所需的最低当地售价、跨境藏价运费与首批备货金**；传入 `--market PH --platform tiktok --retail-price 189` 则精确核算该竞品售价下的真实净利。
+### Step 3：五国 × 双平台全链路核利与死因拆解（`quick-screen` / `calc-sku`）
 
-- **多品批量对比出报告（主力推荐）**：
-  参照 `sea-product-research/examples/quick-screen-lightweight-demo.json` 或极简表格 `sea-product-research/examples/quick-screen-candidates.template.csv` 写入候选商品、1688/义乌购报价及实测竞品价，执行：
-  ```powershell
-  .\sea-product-research\scripts\research.ps1 quick-screen --input my-candidates.json --live-fx --simulate-missing --out reports/batch-01
-  ```
-  打开生成的 `quick-screen.md` 与 `quick-screen.csv`，向用户清晰汇报：
-  1. **哪些「商品 × 站点 × 平台」入选 `优先试卖`**（同时展示**常态全费率净利**与**新店前 3 个月免佣期净利**）；
-  2. **优选国内集运仓**（义乌仓 vs 东莞/深圳仓）及每套成本拆解（拿货价 + 国内运费 + ¥2 代贴单包材 + 跨境藏价运费 + 各国进口税/VAT/LVG + 平台佣金/技术支持费/手续费 + 达人广告预留 + COD 拒收损耗 + 2% 提现汇损）；
-  3. **经营风控指标**：每单最高可承受获客成本（`Max CPA`）、保本 `ROAS`、能接受的最高工厂拿货价上限、以及按起订量算出的**首批拿货启动资金（人民币）**；
-  4. 被淘汰商品的具体死因（如体积重泡货亏损、Shopee 常态费率过高仅免佣期微利、印尼政策拦截等）。
+1. 将多平台最低工厂报价与海外实测竞品价写入候选 JSON/CSV（注意如实标注 `price_confidence`：已核变体单价填 `"verified_variant"`，仅抓到挂牌区间填 `"unverified_range"`，无实测价留空由系统反推），执行：
+   ```powershell
+   .\sea-product-research\scripts\research.ps1 quick-screen `
+     --input my-candidates.json --live-fx --simulate-missing --out reports/round-01
+   ```
+2. 如需排查本次运行中各平台接口耗时、拦截或报错明细，随时运行：
+   ```powershell
+   .\sea-product-research\scripts\research.ps1 diagnostics --since-minutes 180
+   ```
 
-### Step 4：进货试卖前的精算核验（可选进阶 `inquiry` / `evaluate`）
+### Step 4：向用户输出结构化调研结论（四大必报模块，缺一不可）
 
-当用户从 Step 3 初筛榜中挑中 1–3 款准备真金白银小批拿货试卖时：
-- 向供应商确认准确的整批实付运费及外箱/单件实测克重；
-- 如需留存严格证据链并做保守/基准/乐观三档压力测试或试卖后真实结算单复盘，使用 `inquiry` 和 `evaluate`（详见 `sea-product-research/README.md` 与 `sea-product-research/references/action-decisions.md`）。
+每次跑完向用户汇报时，必须清晰、透明地包含以下四部分（可直接依据 `suppliers-comparison.md` 与 `quick-screen.md`）：
+
+1. **平台采集覆盖与异常情况汇报**：
+   - 明确列出**国内抓了哪些货源平台（1688 / 百度爱采购[含搜好货等] / 义乌购）、各抓到多少条有效报价**；
+   - 明确列出**海外抓了哪些国家与平台（Shopee / TikTok）、哪些站点未走通（如触发人机验证超时、未登录、无变体数据）及具体异常原因与解决建议**。
+2. **国内多平台比价结论**：
+   - 对比同一商品在 1688、爱采购工厂与义乌购的价格差与起订量差，指出**最低进货价货源**与**最低试错起批金货源**（附带链接）。
+3. **怎么计算的（全链路逐项算账公式）**：
+   - 严禁只报一个净利数字！必须展示明晰算式：
+     `当地售价(折¥) − 进口税(注明SG/MY结账另收或TH清关代扣) − 平台2026全费率(佣金+手续费+5%技术费) − 广告达人预留 − 2%提现汇损 = 跨境回款净额`
+     `回款净额 − [工厂拿货价 + 国内集运仓快递摊销(义乌仓/东莞仓) + ¥2代贴单包材 + 跨境直邮藏价(按实重/体积重及特货系数) + COD拒收退货损耗] = 常态单套净利（并附新店免佣期净利与达标最低售价）`。
+   - 严格区分**已核实变体价试算结果**与**倒推达标售价（模拟值）**，绝不将模拟倒推行混同为已验证盈利商品。
+4. **为什么有利润 / 为什么没有利润（量化死因归因）**：
+   - 对亏损或暂缓商品，逐条给出具体原因（例如：海外挂牌价较 18% 净利达标线低 X%、跨境履约运费吃掉售价 X%、起订量 200 套压货 ¥900+ 过高、命中自发热航空特货上浮 30% 运费、或命中美白/美妆 FDA/HSA 准入风险）。

@@ -1,9 +1,10 @@
-"""Automated 2026 SEA cross-border logistics, tax, platform fee, and profit engine."""
+"""Automated 2026 SEA cross-border logistics, tax, platform fee, risk detection, and profit engine."""
 
 from __future__ import annotations
 
 import json
 import math
+import re
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, localcontext
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from .study.data_paths import PROJECT_ROOT
 DEFAULT_RATE_CARD_PATH = PROJECT_ROOT / 'configs' / 'sea_rate_cards_2026.json'
 DIRECT_MAIL_MARKETS = ('TH', 'MY', 'VN', 'PH', 'SG')
 PLATFORMS = ('tiktok', 'shopee')
+PRICE_CONFIDENCE_VALUES = ('verified_variant', 'unverified_range', 'simulated_target')
 
 
 def _dec(value: Any, name: str = 'value') -> Decimal:
@@ -34,6 +36,84 @@ def _fmt_local(value: Decimal, currency: str) -> str:
     return format(value.quantize(Decimal(places), rounding=ROUND_HALF_UP), 'f')
 
 
+def _parse_retail_price_input(
+    raw_price: Decimal | float | str | None,
+    explicit_confidence: str | None = None,
+) -> tuple[Decimal | None, str, str | None]:
+    """Parse single retail price or range string ('3.90-6.70') and determine price_confidence."""
+    if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip()):
+        return None, 'simulated_target', None
+    if isinstance(raw_price, (Decimal, int, float)) and not isinstance(raw_price, bool):
+        conf = explicit_confidence if explicit_confidence in PRICE_CONFIDENCE_VALUES else 'verified_variant'
+        return _dec(raw_price, 'retail_price_local'), conf, None
+
+    raw_text = str(raw_price).strip()
+    cleaned = re.sub(r'(?i)(?:SGD|MYR|THB|PHP|VND|IDR|S\$|RM|Rp|[฿₱₫￥¥])\s*', '', raw_text).replace(',', '').strip()
+    range_m = re.match(r'^(\d+(?:\.\d+)?)\s*[-~～至]\s*(\d+(?:\.\d+)?)$', cleaned)
+    if range_m:
+        low_d = Decimal(range_m.group(1))
+        high_d = Decimal(range_m.group(2))
+        chosen = max(low_d, high_d)
+        return chosen, 'unverified_range', raw_text
+
+    val = _dec(cleaned, 'retail_price_local')
+    conf = explicit_confidence if explicit_confidence in PRICE_CONFIDENCE_VALUES else 'verified_variant'
+    return val, conf, None
+
+
+def detect_product_risks(product_name: str | None, category: str = 'general') -> dict[str, Any]:
+    """Auto-detect aviation-sensitive items, FDA/HSA/TISI certification traps, and sea-freight commodity traps."""
+    text = f'{product_name or ""} {category or ""}'.strip()
+    if not text:
+        return {
+            'auto_has_battery': False,
+            'auto_is_liquid_or_paste': False,
+            'auto_is_magnetic': False,
+            'auto_is_exothermic': False,
+            'auto_regulated_category': None,
+            'aviation_ban_risk': False,
+            'commodity_trap': False,
+            'extra_warnings': [],
+        }
+
+    no_elec = bool(re.search(r'无电|免插电|非电动|不插电|手动', text))
+    auto_battery = (not no_elec) and bool(re.search(r'充电|锂电|纽扣电池|内置电|带电池|电动', text, re.I))
+    auto_liquid = bool(re.search(r'牙贴|液体|膏体|凝胶|精油|胶水|喷雾|香水|指甲油|洗发水|沐浴露|精华液|染发剂', text))
+    auto_magnetic = bool(re.search(r'磁吸|强磁|磁力|带磁', text))
+    auto_exothermic = bool(re.search(r'自发热|蒸汽眼罩|暖贴|暖宝宝|发热包|热敷贴', text))
+    aviation_ban = bool(re.search(r'充电宝|移动电源|纯电池|打火机|压缩喷雾|酒精喷雾|香水|指甲油', text))
+    commodity_trap = bool(re.search(r'抽纸|卷纸|垃圾袋|一次性口罩|棉签|洗脸巾|蒸汽眼罩|洗衣液|晾衣架', text))
+
+    reg_cat: str | None = None
+    if re.search(r'美白|牙贴|祛斑|祛痘|防晒|面膜|精华液|口红|眼影|染发|美瞳|隐形眼镜|纹身', text):
+        reg_cat = 'FDA/HSA美妆口腔准入(需东盟ACD成分合规与各国备案)'
+    elif re.search(r'保健品|维生素|软糖|胶囊|口服|减肥|益生菌|零食|宠物粮|猫粮|狗粮|猫条', text):
+        reg_cat = '食品/保健/宠粮FDA强监管准入'
+    elif re.search(r'奶瓶|奶嘴|安抚奶嘴|咬胶|吸奶器|辅食', text):
+        reg_cat = '母婴入口级安全强制认证'
+    elif (not no_elec) and re.search(r'220v|插头|吹风机|卷发棒|直发器|电热|烧水壶|加湿器|蓝牙|无线耳机|路由器|摄像头', text, re.I):
+        reg_cat = '强电/无线电认证(泰TISI/马SIRIM/新SafetyMark)'
+
+    extra_warnings: list[str] = []
+    if auto_exothermic:
+        extra_warnings.append('航空特货预警：含自发热铁粉氧化包（如蒸汽眼罩/暖贴），空运直邮严查敏感货，需走特货渠道（运费上浮约30%）')
+    if aviation_ban:
+        extra_warnings.append('航空禁限运红线：纯电池/充电宝/压缩喷雾/高酒精香水属跨境空运禁限品，个人直邮极易退件扣货')
+    if commodity_trap:
+        extra_warnings.append('标品耗材海运垄断预警：此类低值抛重日用耗材通常由本土仓大卖整柜海运铺货，跨境空陆直邮单件运费占比过高，极难盈利')
+
+    return {
+        'auto_has_battery': auto_battery,
+        'auto_is_liquid_or_paste': auto_liquid,
+        'auto_is_magnetic': auto_magnetic,
+        'auto_is_exothermic': auto_exothermic,
+        'auto_regulated_category': reg_cat,
+        'aviation_ban_risk': aviation_ban,
+        'commodity_trap': commodity_trap,
+        'extra_warnings': extra_warnings,
+    }
+
+
 def load_rate_cards(path: Path | str | None = None) -> dict[str, Any]:
     target = Path(path) if path else DEFAULT_RATE_CARD_PATH
     data = json.loads(target.read_text(encoding='utf-8'))
@@ -50,8 +130,10 @@ def assess_parcel(
     has_battery: bool = False,
     is_liquid_or_paste: bool = False,
     is_magnetic: bool = False,
+    is_exothermic: bool = False,
     fragile: bool = False,
     regulated_category: str | None = None,
+    extra_warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compute actual vs volumetric weight and lightweight cross-border suitability score."""
     actual_g = _dec(weight_g, 'weight_g')
@@ -74,7 +156,7 @@ def assess_parcel(
 
     chargeable_g = max(actual_g, volumetric_g)
     volumetric_ratio = (volumetric_g / actual_g) if volumetric_g > 0 else Decimal('1')
-    is_special_goods = bool(has_battery or is_liquid_or_paste or is_magnetic)
+    is_special_goods = bool(has_battery or is_liquid_or_paste or is_magnetic or is_exothermic)
 
     warnings: list[str] = []
     score = 100
@@ -104,16 +186,21 @@ def assess_parcel(
 
     if is_special_goods:
         score -= 15
-        warnings.append('含电/液体膏体/带磁属特货，需走特货渠道（跨境运费上浮约30%，且部分站点禁售纯电/喷雾）')
+        if not is_exothermic:
+            warnings.append('含电/液体膏体/带磁属特货，需走特货渠道（跨境运费上浮约30%，且部分站点禁售纯电/喷雾）')
     if fragile:
         score -= 15
         warnings.append('易碎品跨境直邮破损仅退款率高，需加强气泡柱包装并提高售后准备金')
     if regulated_category:
         score -= 20
-        warnings.append(f'强监管类目提示({regulated_category})：注意核查目标国 FDA/TISI/SIRIM/PS 强制认证，新手小资金慎入')
+        warnings.append(f'强监管类目提示({regulated_category})：注意核查目标国准入备案/强制认证，新手小资金慎入')
+    for w in (extra_warnings or []):
+        if w not in warnings:
+            warnings.append(w)
+            score -= 10
 
     score = max(0, min(100, score))
-    if chargeable_g <= 300 and volumetric_ratio < Decimal('1.4') and not is_special_goods and score >= 85:
+    if chargeable_g <= 300 and volumetric_ratio < Decimal('1.4') and not is_special_goods and not regulated_category and score >= 85:
         grade, badge = 'A', '黄金轻小件'
     elif chargeable_g <= 800 and volumetric_ratio < Decimal('1.8') and score >= 65:
         grade, badge = 'B', '标准可售小件'
@@ -129,6 +216,7 @@ def assess_parcel(
         'volumetric_ratio': _fmt(volumetric_ratio, '0.01'),
         'dimensions_cm': dims_clean,
         'is_special_goods': is_special_goods,
+        'regulated_category': regulated_category,
         'suitability_score': score,
         'grade': grade,
         'badge': badge,
@@ -170,7 +258,6 @@ def select_transit_warehouse(
         candidates = []
         for key in ('yiwu', 'dongguan'):
             cost, basis = estimate_for(key)
-            # Tie-breaker: Yiwugo defaults to Yiwu; otherwise Dongguan/Shenzhen for general 1688 unless East China.
             tie = 0 if (key == 'yiwu' and supplier_platform == 'yiwugo') else (1 if key == 'yiwu' else 0)
             candidates.append((cost, tie, key, basis))
         candidates.sort()
@@ -215,19 +302,35 @@ def calculate_tax_local(
     *,
     category: str = 'general',
     rate_cards: dict[str, Any],
+    seller_price_includes_tax: bool = False,
 ) -> tuple[Decimal, str]:
-    """Calculate cross-border import tax / VAT / withholding per selling unit in local currency."""
+    """Calculate cross-border import tax / VAT / withholding deducted from seller revenue per selling unit."""
     rule = market_cfg['tax_rule']
     mode = rule['mode']
+    currency = market_cfg['currency']
     if mode == 'cross_border_withheld':
         # Thailand 2026: import duty + 7% VAT withheld on cross-border parcels from 1 THB.
         duty_overrides = rate_cards.get('category_duty_overrides', {}).get(market, {})
         duty_rate = Decimal(duty_overrides.get(category, rule['default_import_duty_rate']))
         vat_rate = Decimal(rule['import_vat_rate'])
-        # Inclusive retail price decomposition: Retail = Net * (1 + duty) * (1 + vat)
         factor = (Decimal('1') + duty_rate) * (Decimal('1') + vat_rate)
         tax = sale_local - (sale_local / factor)
-        return tax, f"含税还原(关税{int(duty_rate*100)}%+VAT{int(vat_rate*100)}%)"
+        return tax, f"跨境清关代扣(关税{int(duty_rate*100)}%+VAT{int(vat_rate*100)}%)"
+    if mode == 'buyer_checkout_addon':
+        # SG (9% OVR GST) & MY (10% LVG <= 500 MYR): Shopee/TikTok collect LVG/GST from buyer at checkout;
+        # seller commission rates already include SST/GST, so pre-tax listing price is NOT deducted a second time.
+        if 'lvg_rate' in rule:
+            threshold = Decimal(rule['lvg_threshold_local'])
+            addon_rate = Decimal(rule['lvg_rate'] if sale_local <= threshold else rule['high_value_tax_rate'])
+            tax_name = f"{int(addon_rate*100)}% LVG低值税" if sale_local <= threshold else f"{int(addon_rate*100)}% 高值进口税"
+        else:
+            addon_rate = Decimal(rule.get('gst_rate', '0.09'))
+            tax_name = f"{int(addon_rate*100)}% OVR GST"
+        if seller_price_includes_tax:
+            tax = sale_local - (sale_local / (Decimal('1') + addon_rate))
+            return tax, f"按含税实付价还原扣除({tax_name})"
+        buyer_total = sale_local * (Decimal('1') + addon_rate)
+        return Decimal('0'), f"买家结账另付{tax_name}(卖家税前挂牌价不重复扣；买家结账约 {_fmt_local(buyer_total, currency)} {currency})"
     if mode == 'lvg_included_under_threshold':
         threshold = Decimal(rule['lvg_threshold_local'])
         rate = Decimal(rule['lvg_rate'] if sale_local <= threshold else rule['high_value_tax_rate'])
@@ -248,7 +351,7 @@ def calculate_tax_local(
         return sale_local - (sale_local / (Decimal('1') + vat)), f"超免税额VAT {int(vat*100)}%"
     if mode == 'gst_included':
         gst = Decimal(rule['gst_rate'])
-        return sale_local - (sale_local / (Decimal('1') + gst)), f"含9%进口GST还原"
+        return sale_local - (sale_local / (Decimal('1') + gst)), '含9%进口GST还原'
     raise ValueError(f'Unknown tax mode: {mode}')
 
 
@@ -298,6 +401,9 @@ def evaluate_cross_border_case(
     supplier_piece_price_cny: Decimal | float | str,
     weight_g: int | float | str,
     retail_price_local: Decimal | float | str | None = None,
+    price_confidence: str | None = None,
+    seller_price_includes_tax: bool = False,
+    product_name: str | None = None,
     dimensions_cm: list[float | int] | None = None,
     pieces_per_selling_unit: int = 1,
     selling_units_per_order: int = 1,
@@ -321,7 +427,7 @@ def evaluate_cross_border_case(
     min_profit_cny: Decimal | float | str = '3.00',
     rate_cards: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate full-chain cross-border profit & solve target price for one (SKU, market, platform) pair."""
+    """Evaluate full-chain cross-border profit, formula trace, & loss attribution for one (SKU, market, platform)."""
     cards = rate_cards or load_rate_cards()
     market = market.upper()
     platform = platform.lower()
@@ -341,27 +447,34 @@ def evaluate_cross_border_case(
     if platform not in market_cfg['platforms']:
         raise ValueError(f'不支持的平台：{platform}')
 
+    auto_risks = detect_product_risks(product_name, category)
+    eff_battery = bool(has_battery or auto_risks['auto_has_battery'])
+    eff_liquid = bool(is_liquid_or_paste or auto_risks['auto_is_liquid_or_paste'])
+    eff_magnetic = bool(is_magnetic or auto_risks['auto_is_magnetic'])
+    eff_exothermic = bool(auto_risks['auto_is_exothermic'])
+    eff_regulated = regulated_category or auto_risks['auto_regulated_category']
+
     with localcontext() as ctx:
         ctx.prec = 38
         piece_price_cny = _dec(supplier_piece_price_cny, 'supplier_piece_price_cny')
-        unit_Weight_g = _dec(weight_g, 'weight_g') * Decimal(pieces_per_selling_unit)
+        unit_weight_g = _dec(weight_g, 'weight_g') * Decimal(pieces_per_selling_unit)
         scaled_dims = None
         if dimensions_cm:
-            # Stack smallest dimension when multiple pieces form one selling set.
             sides = sorted(_dec(x, 'dimensions_cm') for x in dimensions_cm)
             scaled_dims = [sides[0] * Decimal(pieces_per_selling_unit), sides[1], sides[2]]
 
         parcel_unit = assess_parcel(
-            unit_Weight_g,
+            unit_weight_g,
             scaled_dims,
             volumetric_divisor=int(cards['volumetric_divisor_cm3_per_kg']),
-            has_battery=has_battery,
-            is_liquid_or_paste=is_liquid_or_paste,
-            is_magnetic=is_magnetic,
+            has_battery=eff_battery,
+            is_liquid_or_paste=eff_liquid,
+            is_magnetic=eff_magnetic,
+            is_exothermic=eff_exothermic,
             fragile=fragile,
-            regulated_category=regulated_category,
+            regulated_category=eff_regulated,
+            extra_warnings=auto_risks['extra_warnings'],
         )
-        # Order parcel weight scales by selling_units_per_order.
         order_chargeable_g = parcel_unit['chargeable_weight_g'] * selling_units_per_order
 
         sets = batch_sets or int(cards['default_batch_sets'])
@@ -372,7 +485,7 @@ def evaluate_cross_border_case(
             required_pieces = pieces_per_selling_unit
         leftover_pieces = required_pieces - actual_sets * pieces_per_selling_unit
 
-        batch_weight_kg = (unit_Weight_g * Decimal(required_pieces)) / Decimal('1000')
+        batch_weight_kg = (_dec(weight_g, 'weight_g') * Decimal(required_pieces)) / Decimal('1000')
         exp_freight = _dec(explicit_batch_freight_cny, 'explicit_batch_freight_cny') if explicit_batch_freight_cny is not None else None
         wh = select_transit_warehouse(
             cards,
@@ -395,11 +508,12 @@ def evaluate_cross_border_case(
         landed_domestic_cny = goods_per_set_cny + dom_freight_per_set_cny + prep_per_set_cny
 
         # Cross-border shipping per selling set (CNY):
+        special_mult = Decimal(cards['special_goods_shipping_multiplier'])
         order_cb_ship_cny = calculate_cross_border_shipping_cny(
             market_cfg,
             order_chargeable_g,
             is_special_goods=parcel_unit['is_special_goods'],
-            special_multiplier=Decimal(cards['special_goods_shipping_multiplier']),
+            special_multiplier=special_mult,
         )
         cb_ship_per_set_cny = order_cb_ship_cny / Decimal(selling_units_per_order)
 
@@ -412,11 +526,8 @@ def evaluate_cross_border_case(
 
         hard_cost_cny = landed_domestic_cny + cb_ship_per_set_cny + return_loss_cny
 
-        # FX: mid-rate & effective payout rate after withdrawal spread haircut.
         mid_fx = _dec(fx_per_cny_override, 'fx') if fx_per_cny_override is not None else Decimal(market_cfg['fx_per_cny_fallback'])
         haircut = Decimal(cards['fx_settlement_haircut'])
-        # When converting local payout back to CNY, seller receives (1 - haircut) CNY per mid-rate unit,
-        # which is equivalent to needing mid_fx / (1 - haircut) local units per 1 CNY of cost.
         effective_local_per_cny = mid_fx / (Decimal('1') - haircut)
 
         platform_cfg = market_cfg['platforms'][platform]
@@ -429,13 +540,15 @@ def evaluate_cross_border_case(
         min_profit_cny_dec = _dec(min_profit_cny, 'min_profit_cny')
 
         def eval_at_price(sale_local: Decimal, stage: str) -> dict[str, Any]:
-            tax_local, tax_note = calculate_tax_local(market, market_cfg, sale_local, category=category, rate_cards=cards)
+            tax_local, tax_note = calculate_tax_local(
+                market, market_cfg, sale_local,
+                category=category, rate_cards=cards, seller_price_includes_tax=seller_price_includes_tax,
+            )
             pf_local, pf_note = calculate_platform_fee_local(
                 platform_cfg, sale_local, selling_units_per_order=selling_units_per_order, seller_stage=stage,
             )
             ad_local = sale_local * ad_rate
             net_payout_local = sale_local - tax_local - pf_local - ad_local
-            # Convert local net payout (before CNY-denominated supply & shipping costs) to settled CNY:
             net_payout_cny = (net_payout_local / mid_fx) * (Decimal('1') - haircut)
             fx_spread_loss_cny = (net_payout_local / mid_fx) * haircut if net_payout_local > 0 else Decimal('0')
             profit_cny = net_payout_cny - hard_cost_cny
@@ -443,7 +556,6 @@ def evaluate_cross_border_case(
             margin = (profit_cny / sale_cny_mid) if sale_cny_mid > 0 else Decimal('0')
             roi = (profit_cny / landed_domestic_cny) if landed_domestic_cny > 0 else Decimal('0')
 
-            # Profit before ads (to compute Max CPA and Breakeven ROAS):
             payout_before_ad_cny = ((sale_local - tax_local - pf_local) / mid_fx) * (Decimal('1') - haircut)
             max_ad_cny_breakeven = payout_before_ad_cny - hard_cost_cny
             req_profit_cny = max(min_profit_cny_dec, sale_cny_mid * target_margin_dec)
@@ -461,6 +573,7 @@ def evaluate_cross_border_case(
                 'platform_fee_note': pf_note,
                 'ad_local': ad_local,
                 'ad_cny': ad_local / mid_fx,
+                'net_payout_cny': net_payout_cny,
                 'fx_spread_loss_cny': fx_spread_loss_cny,
                 'profit_cny': profit_cny,
                 'profit_local': profit_cny * effective_local_per_cny,
@@ -474,7 +587,7 @@ def evaluate_cross_border_case(
                 'breakeven_roas': breakeven_roas,
             }
 
-        # Binary search recommended minimum retail price (in local currency) that hits target_net_margin & min_profit_cny in steady_state:
+        # Solve recommended minimum retail price (in local currency) hitting target_net_margin & min_profit_cny:
         low = Decimal('0.01')
         high = max(hard_cost_cny * effective_local_per_cny * Decimal('12'), Decimal('100'))
         while eval_at_price(high, 'steady_state')['profit_cny'] < max(min_profit_cny_dec, (high / mid_fx) * target_margin_dec):
@@ -493,8 +606,9 @@ def evaluate_cross_border_case(
         step_quantum = Decimal('100') if currency == 'VND' else Decimal('1') if currency in ('THB', 'PHP', 'IDR') else Decimal('0.10')
         recommended_local = (high / step_quantum).to_integral_value(rounding=ROUND_CEILING) * step_quantum
 
-        price_source = 'observed_market_price' if retail_price_local is not None else 'target_margin_simulated'
-        evaluated_local = _dec(retail_price_local, 'retail_price_local') if retail_price_local is not None else recommended_local
+        parsed_retail, resolved_confidence, range_raw = _parse_retail_price_input(retail_price_local, price_confidence)
+        price_source = 'observed_market_price' if parsed_retail is not None else 'target_margin_simulated'
+        evaluated_local = parsed_retail if parsed_retail is not None else recommended_local
 
         steady = eval_at_price(evaluated_local, 'steady_state')
         waiver = eval_at_price(evaluated_local, 'new_seller_waiver')
@@ -502,7 +616,6 @@ def evaluate_cross_border_case(
         # Solve max factory piece price (CNY) at evaluated_local in steady_state:
         req_cny = max(min_profit_cny_dec, steady['sale_cny'] * target_margin_dec)
         payout_after_ad_cny = ((evaluated_local - steady['tax_local'] - steady['platform_fee_local'] - steady['ad_local']) / mid_fx) * (Decimal('1') - haircut)
-        # hard_cost_cny = (goods + dom_freight + prep) * (1 + ret_rate * unrecoverable_ratio) + cb_ship * (1 + ret_rate)
         fixed_nondom = cb_ship_per_set_cny * (Decimal('1') + ret_rate)
         dom_factor = Decimal('1') + ret_rate * unrecoverable_ratio
         max_landed_dom_cny = (payout_after_ad_cny - req_cny - fixed_nondom) / dom_factor
@@ -510,21 +623,98 @@ def evaluate_cross_border_case(
         max_piece_price_cny = (max_goods_per_set_cny * Decimal(actual_sets)) / Decimal(required_pieces)
 
         trial_inventory_cash_cny = piece_price_cny * Decimal(required_pieces) + wh['batch_domestic_freight_cny']
+        markup_ratio = steady['sale_cny'] / goods_per_set_cny if goods_per_set_cny > 0 else Decimal('0')
 
-        if parcel_unit['grade'] == 'D' and not steady['meets_target']:
+        # Verdict with strict separation of verified_variant vs unverified_range vs simulated_target
+        if auto_risks['aviation_ban_risk']:
+            verdict, verdict_label = 'reject_prohibited_shipping', '淘汰(航空禁限运高危品)'
+        elif parcel_unit['grade'] == 'D' and not steady['meets_target']:
             verdict, verdict_label = 'reject_bulky_or_loss', '淘汰(重泡货且亏损)'
         elif price_source == 'target_margin_simulated':
             verdict, verdict_label = 'price_simulation', f"建议定价 >= {_fmt_local(recommended_local, currency)} {currency}"
-        elif steady['meets_target'] and parcel_unit['grade'] in ('A', 'B'):
+        elif resolved_confidence == 'unverified_range':
+            if steady['meets_target']:
+                verdict, verdict_label = 'verify_variant_price', '待核变体价(按区间试算有空间，缺同规格实测价)'
+            elif steady['profitable'] or waiver['meets_target']:
+                verdict, verdict_label = 'thin_margin_negotiate', '薄利且变体未核(需核实同规格售价并压货价)'
+            else:
+                verdict, verdict_label = 'reject_unprofitable', '淘汰(即使按挂牌区间上沿试算仍亏损)'
+        elif steady['meets_target'] and parcel_unit['grade'] in ('A', 'B') and not eff_regulated:
             verdict, verdict_label = 'recommended_trial', '优先试卖(常态盈利+轻小件)'
         elif steady['meets_target']:
-            verdict, verdict_label = 'conditional_trial', '可试卖(达标但留意物流/监管警告)'
+            verdict, verdict_label = 'conditional_trial', '可试卖(达标但需先核监管准入/特货渠道)'
         elif steady['profitable'] or waiver['meets_target']:
             verdict, verdict_label = 'thin_margin_negotiate', '薄利/仅免佣期达标(需压货价或提售价)'
         else:
             verdict, verdict_label = 'reject_unprofitable', '淘汰(扣除全费率后亏损)'
 
-        markup_ratio = steady['sale_cny'] / goods_per_set_cny if goods_per_set_cny > 0 else Decimal('0')
+        # Explicit step-by-step formula trace (怎么计算的)
+        ship_note = f"{order_chargeable_g}g{'×特货1.3倍' if parcel_unit['is_special_goods'] else ''}"
+        formula_trace = {
+            'step1_net_payout_cny': (
+                f"售价 {_fmt_local(evaluated_local, currency)} {currency} (÷汇率{_fmt(mid_fx, '0.0001')} = ¥{_fmt(steady['sale_cny'])}) "
+                f"− 税费 ¥{_fmt(steady['tax_cny'])} ({steady['tax_note']}) "
+                f"− {platform}常态平台费 ¥{_fmt(steady['platform_fee_cny'])} ({steady['platform_fee_note']}) "
+                f"− 广告达人预留 ¥{_fmt(steady['ad_cny'])} ({_fmt(ad_rate*100, '0.0')}%) "
+                f"− 提现汇损 ¥{_fmt(steady['fx_spread_loss_cny'])} ({_fmt(haircut*100, '0.0')}%) "
+                f"= 跨境回款净额 ¥{_fmt(steady['net_payout_cny'])}"
+            ),
+            'step2_hard_cost_cny': (
+                f"拿货 ¥{_fmt(goods_per_set_cny)} (¥{_fmt(piece_price_cny)}×{pieces_per_selling_unit}件) "
+                f"+ 国内快递摊销 ¥{_fmt(dom_freight_per_set_cny)} ({wh['warehouse_name']} ¥{_fmt(wh['batch_domestic_freight_cny'])}÷{actual_sets}套) "
+                f"+ 代贴单包材 ¥{_fmt(prep_per_set_cny)} "
+                f"+ 跨境直邮藏价 ¥{_fmt(cb_ship_per_set_cny)} ({ship_note}) "
+                f"+ COD/退货损耗 ¥{_fmt(return_loss_cny)} (退货率{_fmt(ret_rate*100, '0.1')}%) "
+                f"= 全链路硬成本 ¥{_fmt(hard_cost_cny)}"
+            ),
+            'step3_net_profit_cny': (
+                f"常态净利 = ¥{_fmt(steady['net_payout_cny'])} − ¥{_fmt(hard_cost_cny)} = ¥{_fmt(steady['profit_cny'])} "
+                f"(净利率 {_fmt(steady['net_margin']*100, '0.1')}%，免佣期净利 ¥{_fmt(waiver['profit_cny'])})；"
+                f"达标需售 >= {_fmt_local(recommended_local, currency)} {currency} 或拿货单价 <= ¥{_fmt(max_piece_price_cny, rounding=ROUND_FLOOR)}"
+            ),
+        }
+
+        # Explicit root-cause attribution (为什么没有利润 / 为什么暂缓备货)
+        loss_reasons: list[str] = []
+        sale_cny = steady['sale_cny']
+        if price_source == 'target_margin_simulated':
+            loss_reasons.append(
+                f"缺海外同规格实测可购价：当前展示为按 18% 净利率倒推的达标售价 ({_fmt_local(recommended_local, currency)} {currency})，不能直接当盈利依据，需先核实该站是否有卖家在此价格以上持续出单"
+            )
+        elif resolved_confidence == 'unverified_range':
+            loss_reasons.append(
+                f"海外挂牌价为未核实变体区间({range_raw or _fmt_local(evaluated_local, currency)})：多变体链接常以配件或小规格挂低价引流，需提取具体目标 SKU 价格"
+            )
+
+        if price_source == 'observed_market_price' and not steady['meets_target']:
+            gap_local = recommended_local - evaluated_local
+            gap_pct = (gap_local / evaluated_local * Decimal('100')) if evaluated_local > 0 else Decimal('0')
+            loss_reasons.append(
+                f"市场售价低于达标线：实测价 {_fmt_local(evaluated_local, currency)} {currency} 较达标线 {_fmt_local(recommended_local, currency)} {currency} 低 {_fmt(gap_pct, '0.1')}%；若不提价，工厂单价需从 ¥{_fmt(piece_price_cny)} 压至 ¥{_fmt(max_piece_price_cny, rounding=ROUND_FLOOR)}（负数代表白送货也无法覆盖运费与平台抽成）"
+            )
+            if markup_ratio < Decimal('3.8'):
+                loss_reasons.append(
+                    f"海内外溢价倍数偏低：海外售价折人民币(¥{_fmt(sale_cny)})仅为国内货值(¥{_fmt(goods_per_set_cny)})的 {_fmt(markup_ratio)}x（跨境直邮轻小件通常需 4x–7x 溢价）"
+                )
+            if sale_cny > 0:
+                fulfill_share = (cb_ship_per_set_cny + prep_per_set_cny + dom_freight_per_set_cny) / sale_cny
+                if fulfill_share >= Decimal('0.32'):
+                    loss_reasons.append(
+                        f"履约运费吃掉售价 {_fmt(fulfill_share*100, '0.1')}%：跨境藏价(¥{_fmt(cb_ship_per_set_cny)}) + 贴单包材(¥{_fmt(prep_per_set_cny)}) + 国内段(¥{_fmt(dom_freight_per_set_cny)}) 合计 ¥{_fmt(cb_ship_per_set_cny + prep_per_set_cny + dom_freight_per_set_cny)}（建议捆绑多件套卖或减轻克重）"
+                    )
+                fee_share = (steady['platform_fee_cny'] + steady['tax_cny'] + steady['ad_cny']) / sale_cny
+                if fee_share >= Decimal('0.30'):
+                    loss_reasons.append(
+                        f"平台佣金+税费+获客吃掉售价 {_fmt(fee_share*100, '0.1')}%：平台费 ¥{_fmt(steady['platform_fee_cny'])} + 税费 ¥{_fmt(steady['tax_cny'])} + 广告达人 ¥{_fmt(steady['ad_cny'])}"
+                    )
+
+        if trial_inventory_cash_cny > Decimal('500'):
+            loss_reasons.append(
+                f"起批资金门槛偏高：当前货源起订 {moq_pieces} 件，首批拿货+国内运费需 ¥{_fmt(trial_inventory_cash_cny)}（小资金测款建议用 search-suppliers 去 1688/百度爱采购找 2–30 件低起订厂家）"
+            )
+        for w in parcel_unit['warnings']:
+            if w not in loss_reasons:
+                loss_reasons.append(w)
 
         return {
             'supported': True,
@@ -533,6 +723,8 @@ def evaluate_cross_border_case(
             'currency': currency,
             'platform': platform,
             'price_source': price_source,
+            'price_confidence': resolved_confidence,
+            'observed_price_range_raw': range_raw,
             'retail_price_local': _fmt_local(evaluated_local, currency),
             'retail_price_cny': _fmt(steady['sale_cny']),
             'recommended_min_price_local': _fmt_local(recommended_local, currency),
@@ -562,12 +754,14 @@ def evaluate_cross_border_case(
                 'prep_and_pack_per_set_cny': _fmt(prep_per_set_cny),
                 'landed_domestic_per_set_cny': _fmt(landed_domestic_cny),
                 'cross_border_shipping_per_set_cny': _fmt(cb_ship_per_set_cny),
+                'hard_cost_per_set_cny': _fmt(hard_cost_cny),
                 'tax_per_set_cny': _fmt(steady['tax_cny']),
                 'platform_fee_steady_cny': _fmt(steady['platform_fee_cny']),
                 'platform_fee_waiver_cny': _fmt(waiver['platform_fee_cny']),
                 'ad_and_affiliate_cny': _fmt(steady['ad_cny']),
                 'return_and_cod_loss_cny': _fmt(return_loss_cny),
                 'fx_spread_loss_cny': _fmt(steady['fx_spread_loss_cny']),
+                'net_payout_steady_cny': _fmt(steady['net_payout_cny']),
             },
             'notes': {
                 'tax': steady['tax_note'],
@@ -575,6 +769,8 @@ def evaluate_cross_border_case(
                 'waiver_policy': platform_cfg.get('waiver_note', ''),
                 'market_hint': market_cfg['tax_rule']['note'],
             },
+            'formula_trace': formula_trace,
+            'loss_reasons': loss_reasons,
             'steady_state': {
                 'profit_cny': _fmt(steady['profit_cny']),
                 'profit_local': _fmt_local(steady['profit_local'], currency),

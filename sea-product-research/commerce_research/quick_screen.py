@@ -1,4 +1,10 @@
-"""One-command batch screening across 5 SEA direct-mail markets and 2 platforms."""
+"""One-command batch screening across 5 SEA direct-mail markets and 2 platforms.
+
+Outputs:
+- Platform coverage & failure ledger (which domestic & SEA platforms were captured, gated, or missing)
+- Full-chain profit ranking table (separating verified variant prices, unverified price ranges, and target simulations)
+- Step-by-step calculation formulas and root-cause loss attribution for every SKU
+"""
 
 from __future__ import annotations
 
@@ -8,6 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .diagnostics import render_diagnostics_markdown, summarize_diagnostics
 from .io import atomic_text, csv_file, json_file
 from .sea_rates import (
     DIRECT_MAIL_MARKETS,
@@ -15,6 +22,13 @@ from .sea_rates import (
     evaluate_cross_border_case,
     load_rate_cards,
 )
+
+
+CONFIDENCE_LABELS = {
+    'verified_variant': '实测同规格变体价',
+    'unverified_range': '区间挂牌价(变体未核)',
+    'simulated_target': '反推达标售价(缺实测价)',
+}
 
 
 def _parse_dimensions(raw: Any) -> list[float] | None:
@@ -86,6 +100,7 @@ def _load_candidates_from_csv(path: Path) -> dict[str, Any]:
                 'market': market,
                 'platform': platform,
                 'retail_price_local': price_raw if price_raw else None,
+                'price_confidence': (row.get('price_confidence') or '').strip() or None,
                 'retail_url': (row.get('retail_url') or '').strip() or None,
                 'sales_note': (row.get('sales_note') or '').strip() or None,
             })
@@ -111,8 +126,9 @@ def run_quick_screen(
     simulate_missing_markets: bool | None = None,
     fx_overrides: dict[str, str] | None = None,
     rate_card_path: Path | None = None,
+    diagnostics_minutes: int = 180,
 ) -> dict[str, Any]:
-    """Run batch cross-border screening and return structured summary."""
+    """Run batch cross-border screening and return structured summary with diagnostics & loss reasons."""
     doc = load_quick_screen_input(input_path)
     cards = load_rate_cards(rate_card_path)
     defaults = doc.get('settings') or {}
@@ -133,15 +149,15 @@ def run_quick_screen(
 
     evaluations: list[dict[str, Any]] = []
     blocked_notices: list[dict[str, Any]] = []
+    supplier_platforms_used: set[str] = set()
 
     for cand in doc['candidates']:
         cid = cand['id']
         cname = cand.get('name', cid)
         suppliers = cand.get('suppliers') or []
         if not suppliers:
-            raise ValueError(f'候选商品 {cid} 至少需要一条 1688 或义乌购供货报价')
+            raise ValueError(f'候选商品 {cid} 至少需要一条国内工厂供货报价')
 
-        # Normalize market_observations: supports list of dicts OR shorthand market_prices dict
         obs_map: dict[tuple[str, str], dict[str, Any]] = {}
         for obs in cand.get('market_observations') or []:
             key = (obs['market'].upper(), obs['platform'].lower())
@@ -169,6 +185,7 @@ def run_quick_screen(
         for sup_idx, sup in enumerate(suppliers, 1):
             sup_id = sup.get('id') or f'sup-{sup_idx}'
             sup_platform = (sup.get('platform') or '1688').lower()
+            supplier_platforms_used.add(sup_platform)
             for mkt, plat, obs in pairs_to_run:
                 res = evaluate_cross_border_case(
                     market=mkt,
@@ -176,6 +193,9 @@ def run_quick_screen(
                     supplier_piece_price_cny=sup['piece_price_cny'],
                     weight_g=cand['weight_g'],
                     retail_price_local=(obs or {}).get('retail_price_local'),
+                    price_confidence=(obs or {}).get('price_confidence'),
+                    seller_price_includes_tax=bool((obs or {}).get('seller_price_includes_tax', False)),
+                    product_name=cname,
                     dimensions_cm=_parse_dimensions(cand.get('dimensions_cm')),
                     pieces_per_selling_unit=int(cand.get('pieces_per_selling_unit', 1)),
                     selling_units_per_order=int(cand.get('selling_units_per_order', 1)),
@@ -218,10 +238,12 @@ def run_quick_screen(
     verdict_rank = {
         'recommended_trial': 0,
         'conditional_trial': 1,
-        'price_simulation': 2,
-        'thin_margin_negotiate': 3,
-        'reject_unprofitable': 4,
-        'reject_bulky_or_loss': 5,
+        'verify_variant_price': 2,
+        'price_simulation': 3,
+        'thin_margin_negotiate': 4,
+        'reject_unprofitable': 5,
+        'reject_bulky_or_loss': 6,
+        'reject_prohibited_shipping': 7,
     }
     evaluations.sort(key=lambda r: (
         verdict_rank.get(r['verdict'], 9),
@@ -231,6 +253,11 @@ def run_quick_screen(
     ))
 
     winners = [r for r in evaluations if r['verdict'] in ('recommended_trial', 'conditional_trial')]
+    expected_domestic = {'1688', 'baidu_b2b', 'yiwugo'}
+    missing_domestic = sorted(expected_domestic - supplier_platforms_used)
+
+    diag_summary = summarize_diagnostics(limit=60, since_minutes=diagnostics_minutes)
+
     return {
         'schema_version': 'quick-screen-report-v1',
         'source_file': str(Path(input_path).resolve()),
@@ -240,10 +267,20 @@ def run_quick_screen(
             'preferred_warehouse': wh_pref,
             'simulate_missing_markets': sim_missing,
         },
+        'coverage_audit': {
+            'supplier_platforms_included': sorted(supplier_platforms_used),
+            'supplier_platforms_missing': missing_domestic,
+            'verified_variant_price_rows': sum(r['price_confidence'] == 'verified_variant' for r in evaluations),
+            'unverified_range_price_rows': sum(r['price_confidence'] == 'unverified_range' for r in evaluations),
+            'simulated_target_price_rows': sum(r['price_confidence'] == 'simulated_target' for r in evaluations),
+            'explicit_collection_notes': doc.get('collection_status') or [],
+            'runtime_diagnostics': diag_summary,
+        },
         'summary': {
             'total_evaluations': len(evaluations),
             'recommended_trials': sum(r['verdict'] == 'recommended_trial' for r in evaluations),
             'conditional_trials': sum(r['verdict'] == 'conditional_trial' for r in evaluations),
+            'verify_variant_rows': sum(r['verdict'] == 'verify_variant_price' for r in evaluations),
             'simulated_pricing_rows': sum(r['verdict'] == 'price_simulation' for r in evaluations),
             'rejected_rows': sum(r['verdict'].startswith('reject_') for r in evaluations),
             'blocked_markets': len(blocked_notices),
@@ -257,14 +294,14 @@ def run_quick_screen(
 
 CSV_COLUMNS = [
     'verdict_label', 'candidate_id', 'candidate_name', 'market', 'market_name', 'platform',
-    'price_source', 'currency', 'retail_price_local', 'retail_price_cny', 'recommended_min_price_local',
+    'price_confidence_label', 'currency', 'retail_price_local', 'retail_price_cny', 'recommended_min_price_local',
     'supplier_platform', 'supplier_name', 'supplier_piece_price_cny', 'markup_over_goods',
     'warehouse_name', 'chargeable_weight_g', 'lightweight_badge',
     'landed_domestic_cny', 'cross_border_shipping_cny', 'tax_cny', 'platform_fee_steady_cny',
     'ad_and_affiliate_cny', 'return_and_cod_loss_cny', 'fx_spread_loss_cny',
     'steady_profit_cny', 'steady_net_margin_pct', 'waiver_profit_cny', 'waiver_net_margin_pct',
     'max_cpa_order_cny', 'breakeven_roas', 'max_supplier_piece_price_cny', 'trial_inventory_cash_cny',
-    'sales_note', 'retail_url', 'supplier_url', 'warnings',
+    'formula_summary', 'loss_reasons', 'sales_note', 'retail_url', 'supplier_url', 'warnings',
 ]
 
 
@@ -272,6 +309,7 @@ def _flat_csv_row(row: dict[str, Any]) -> dict[str, Any]:
     cb = row['cost_breakdown_cny']
     st = row['steady_state']
     wv = row['new_seller_waiver']
+    ft = row['formula_trace']
     return {
         'verdict_label': row['verdict_label'],
         'candidate_id': row['candidate_id'],
@@ -279,7 +317,7 @@ def _flat_csv_row(row: dict[str, Any]) -> dict[str, Any]:
         'market': row['market'],
         'market_name': row['market_name'],
         'platform': row['platform'],
-        'price_source': '实测竞品价' if row['price_source'] == 'observed_market_price' else '反推建议价',
+        'price_confidence_label': CONFIDENCE_LABELS.get(row['price_confidence'], row['price_confidence']),
         'currency': row['currency'],
         'retail_price_local': row['retail_price_local'],
         'retail_price_cny': row['retail_price_cny'],
@@ -306,6 +344,8 @@ def _flat_csv_row(row: dict[str, Any]) -> dict[str, Any]:
         'breakeven_roas': st['breakeven_roas'],
         'max_supplier_piece_price_cny': row['limits']['max_supplier_piece_price_cny'],
         'trial_inventory_cash_cny': row['batch']['trial_inventory_cash_cny'],
+        'formula_summary': f"{ft['step1_net_payout_cny']} ｜ {ft['step2_hard_cost_cny']} ｜ {ft['step3_net_profit_cny']}",
+        'loss_reasons': '；'.join(row.get('loss_reasons') or []),
         'sales_note': row.get('sales_note'),
         'retail_url': row.get('retail_url'),
         'supplier_url': row.get('supplier_url'),
@@ -315,26 +355,55 @@ def _flat_csv_row(row: dict[str, Any]) -> dict[str, Any]:
 
 def render_markdown_report(report: dict[str, Any]) -> str:
     s = report['summary']
+    cov = report['coverage_audit']
     lines = [
-        '# 东南亚跨境直邮选品 · 全链路核利初筛报告',
+        '# 东南亚跨境直邮选品 · 全链路核利与归因报告',
         '',
-        f"- **总测算组合数**：`{s['total_evaluations']}` 条 ｜ **优先试卖**：`{s['recommended_trials']}` 条 ｜ **有条件试卖**：`{s['conditional_trials']}` 条 ｜ **亏损/重泡淘汰**：`{s['rejected_rows']}` 条",
-        f"- **目标门槛**：常态净利率 >= `{Decimal(report['settings']['target_net_margin'])*100:.0f}%` 且单套净利 >= `¥{report['settings']['min_profit_cny']}`（已扣国内运费+代贴单包材+跨境藏价+进口税+平台2026全费率+广告达人+COD退货损耗+2%提现汇损）",
+        f"- **总测算组合数**：`{s['total_evaluations']}` 条 ｜ **优先试卖**：`{s['recommended_trials']}` 条 ｜ **有条件试卖**：`{s['conditional_trials']}` 条 ｜ **待核变体价**：`{s['verify_variant_rows']}` 条 ｜ **仅反推达标价**：`{s['simulated_pricing_rows']}` 条 ｜ **亏损/高危淘汰**：`{s['rejected_rows']}` 条",
+        f"- **目标门槛**：常态净利率 >= `{Decimal(report['settings']['target_net_margin'])*100:.0f}%` 且单套净利 >= `¥{report['settings']['min_profit_cny']}`（含国内运费 + ¥2代贴单包材 + 跨境藏价 + 进口税 + 平台2026全费率 + 广告达人预留 + COD退货损耗 + 2%提现汇损）",
         '',
-        '## 一、 核算排名总表（按结论与常态人民币净利排序）',
+        '## 一、 平台采集覆盖与异常情况清单（抓了哪些 / 哪些未走通）',
         '',
-        '| 结论 | 商品 | 站点·平台 | 轻小件评级 | 优选集运仓 | 拿货单价 | 海外售价(折¥) | 国内到仓+贴单 | 跨境藏价 | 税+平台费 | 广告+退货+汇损 | 常态净利(净利率) | 新店免佣期净利 | 保本ROAS | 首批备货金 |',
-        '| :--- | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        f"- **已纳入核价的国内货源平台**：`{', '.join(cov['supplier_platforms_included']) or '无'}`",
     ]
+    if cov['supplier_platforms_missing']:
+        lines.append(
+            f"- **⚠️ 尚未纳入比价的国内货源渠道**：`{', '.join(cov['supplier_platforms_missing'])}` —— 建议执行 `search-suppliers --keyword \"<品名>\"` 同时横扫 **1688 + 百度爱采购(搜好货/慧聪/工厂直供) + 义乌购**，找出全网最低出厂价与低起订货源后再做定案。"
+        )
+    lines.append(
+        f"- **海外售价证据结构**：实测同规格变体价 `{cov['verified_variant_price_rows']}` 条 ｜ 挂牌价格区间(变体未核) `{cov['unverified_range_price_rows']}` 条 ｜ 缺海外实测价(仅反推达标售价) `{cov['simulated_target_price_rows']}` 条"
+    )
+
+    if cov.get('explicit_collection_notes'):
+        lines.append('')
+        for note in cov['explicit_collection_notes']:
+            if isinstance(note, dict):
+                lines.append(f"- **[{note.get('platform', '平台')}]** `{note.get('status', '')}`：{note.get('detail', '')}")
+            else:
+                lines.append(f"- {note}")
+
+    diag = cov.get('runtime_diagnostics') or {}
+    if diag.get('platforms'):
+        lines.extend(['', '### 近期本机采集运行诊断记录（自动读取 `logs/agent-runs.jsonl`）', '', render_diagnostics_markdown(diag)])
+
+    lines.extend([
+        '',
+        '## 二、 核算排名总表（按结论与常态人民币净利排序）',
+        '',
+        '| 结论 | 商品 | 站点·平台 | 售价可信度 | 轻小件评级 | 优选集运仓 | 拿货单价 | 海外售价(折¥) | 国内到仓+贴单 | 跨境藏价 | 税+平台费 | 广告+退货+汇损 | 常态净利(净利率) | 新店免佣净利 | 首批备货金 |',
+        '| :--- | :--- | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ])
     for r in report['evaluations']:
         cb = r['cost_breakdown_cny']
         st = r['steady_state']
         wv = r['new_seller_waiver']
         tax_pf = Decimal(cb['tax_per_set_cny']) + Decimal(cb['platform_fee_steady_cny'])
         ad_ret_fx = Decimal(cb['ad_and_affiliate_cny']) + Decimal(cb['return_and_cod_loss_cny']) + Decimal(cb['fx_spread_loss_cny'])
+        conf_short = CONFIDENCE_LABELS.get(r['price_confidence'], r['price_confidence'])
         lines.append(
             f"| **{r['verdict_label']}** | {r['candidate_name']} (`{r['supplier_platform']}`) "
             f"| {r['market_name']} `{r['market']}` · `{r['platform']}` "
+            f"| {conf_short} "
             f"| `{r['parcel']['grade']}` {r['parcel']['badge']} ({r['parcel']['chargeable_weight_g']}g) "
             f"| {r['warehouse']['name']} "
             f"| ¥{r['supplier_piece_price_cny']} "
@@ -345,29 +414,47 @@ def render_markdown_report(report: dict[str, Any]) -> str:
             f"| ¥{ad_ret_fx:.2f} "
             f"| **¥{st['profit_cny']} ({st['net_margin_pct']})** "
             f"| ¥{wv['profit_cny']} ({wv['net_margin_pct']}) "
-            f"| {st['breakeven_roas'] or '-'} "
             f"| ¥{r['batch']['trial_inventory_cash_cny']} |"
         )
 
-    if report['blocked_markets']:
-        lines.extend(['', '## 二、 自动拦截站点提示', ''])
-        for b in report['blocked_markets']:
-            lines.append(f"- **{b['candidate_name']} · {b['market_name']} (`{b['market']}`)**：{b['reason']}")
-
-    warned = [r for r in report['evaluations'] if r['parcel']['warnings']]
-    if warned:
-        lines.extend(['', '## 三、 物流泡重、特货与合规风险预警', ''])
-        seen_warn = set()
-        for r in warned:
-            key = (r['candidate_id'], tuple(r['parcel']['warnings']))
-            if key in seen_warn:
-                continue
-            seen_warn.add(key)
-            lines.append(f"- **{r['candidate_name']}**：{'；'.join(r['parcel']['warnings'])}")
-
     lines.extend([
         '',
-        '## 四、 小资金/个人起步平台入驻备忘（2026最新口径）',
+        '## 三、 逐款计算公式明细与为什么盈利/无利润深度拆解',
+        '',
+    ])
+    # Group evaluations by candidate_id so every candidate gets clear formula + loss root-cause breakdown
+    by_cand: dict[str, list[dict[str, Any]]] = {}
+    for r in report['evaluations']:
+        by_cand.setdefault(r['candidate_id'], []).append(r)
+
+    for cid, rows in by_cand.items():
+        cname = rows[0]['candidate_name']
+        lines.append(f"### 商品：`{cname}` (`{cid}`)")
+        # Pick observed rows first (up to 3), plus best simulated row if no observed rows exist
+        observed_rows = [x for x in rows if x['price_source'] == 'observed_market_price']
+        showcase = observed_rows[:4] if observed_rows else rows[:2]
+        for r in showcase:
+            ft = r['formula_trace']
+            lines.append(
+                f"- **[{r['market_name']} `{r['market']}` · `{r['platform']}` · {r['verdict_label']}]**（货源：`{r['supplier_platform']}` ¥{r['supplier_piece_price_cny']}/件，{CONFIDENCE_LABELS.get(r['price_confidence'])}）"
+            )
+            lines.append(f"  1. **收入回款计算**：{ft['step1_net_payout_cny']}")
+            lines.append(f"  2. **履约硬成本计算**：{ft['step2_hard_cost_cny']}")
+            lines.append(f"  3. **净利与达标门槛**：{ft['step3_net_profit_cny']}")
+            if r.get('loss_reasons'):
+                lines.append('  4. **亏损 / 暂缓备货核心原因**：')
+                for reason in r['loss_reasons']:
+                    lines.append(f"     - {reason}")
+        lines.append('')
+
+    if report['blocked_markets']:
+        lines.extend(['## 四、 自动拦截站点提示', ''])
+        for b in report['blocked_markets']:
+            lines.append(f"- **{b['candidate_name']} · {b['market_name']} (`{b['market']}`)**：{b['reason']}")
+        lines.append('')
+
+    lines.extend([
+        '## 五、 小资金/个人起步平台入驻备忘（2026最新口径）',
         '',
     ])
     for key in ('tiktok', 'shopee', 'lazada_reference'):
@@ -394,6 +481,13 @@ def export_quick_screen(report: dict[str, Any], out_dir: Path) -> dict[str, Any]
         handle.write(md)
     return {
         **report['summary'],
+        'coverage_audit': {
+            'supplier_platforms_included': report['coverage_audit']['supplier_platforms_included'],
+            'supplier_platforms_missing': report['coverage_audit']['supplier_platforms_missing'],
+            'verified_variant_price_rows': report['coverage_audit']['verified_variant_price_rows'],
+            'unverified_range_price_rows': report['coverage_audit']['unverified_range_price_rows'],
+            'simulated_target_price_rows': report['coverage_audit']['simulated_target_price_rows'],
+        },
         'output': str(out_dir.resolve()),
         'markdown': str((out_dir / 'quick-screen.md').resolve()),
         'csv': str((out_dir / 'quick-screen.csv').resolve()),
