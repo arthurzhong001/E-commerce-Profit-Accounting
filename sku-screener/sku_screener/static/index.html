@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>东南亚副业 SKU 选品利润工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>东南亚副业 SKU 利润工作台</h1>
+      <span class="sub" id="settingsBadge">加载门槛配置中…</span>
+    </div>
+    <div class="kpi-strip">
+      <div class="kpi kpi-pass"><span class="kpi-label">推荐结果</span><strong id="kpiRecommended">0</strong></div>
+      <div class="kpi"><span class="kpi-label">待查 1688</span><strong id="kpiNeedsSourcing">0</strong></div>
+      <div class="kpi"><span class="kpi-label">已淘汰</span><strong id="kpiRejected">0</strong></div>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" id="btnOpenImport">导入榜单 / 采集</button>
+      <details class="more-menu" id="moreMenu">
+        <summary class="btn">设置 / 更多 ▾</summary>
+        <div class="more-dropdown">
+          <button type="button" class="menu-item" id="btnOpenSettings">门槛设置</button>
+          <button type="button" class="menu-item" id="btnOpenApifyConfig">Apify 额度与设置</button>
+          <button type="button" class="menu-item" id="btnOpenAdd">手工新增 SKU</button>
+          <button type="button" class="menu-item" id="btnReverseWorkspace">国内商品反查</button>
+          <button type="button" class="menu-item" id="btnOpenLlm">翻译设置</button>
+          <button type="button" class="menu-item" id="btnOpenBrowserPairing">浏览器扩展配对</button>
+          <hr />
+          <button type="button" class="menu-item" id="btnExportCsv">导出 CSV</button>
+          <button type="button" class="menu-item" id="btnExportMd">导出 MD</button>
+          <hr />
+          <button type="button" class="menu-item menu-danger" id="btnResetData" title="清空所有测试 SKU，保留门槛配置">清空测试数据</button>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <div id="boardWorkspace">
+  <section class="toolbar">
+    <div class="stage-tabs" id="stageTabs">
+      <button class="tab active" data-bucket="recommended">推荐结果 <span class="cnt" data-bcnt="recommended">0</span></button>
+      <button class="tab" data-bucket="needs_sourcing">待查 1688 <span class="cnt" data-bcnt="needs_sourcing">0</span></button>
+      <button class="tab" data-bucket="rejected">已淘汰 <span class="cnt" data-bcnt="rejected">0</span></button>
+    </div>
+    <div class="filters">
+      <select id="filterMarket" aria-label="按国家筛选">
+        <option value="MY,SG" selected>MY + SG（优先）</option>
+        <option value="">全部五国</option>
+        <option value="MY">MY 马来西亚</option>
+        <option value="SG">SG 新加坡</option>
+        <option value="PH">PH 菲律宾</option>
+        <option value="TH">TH 泰国</option>
+        <option value="VN">VN 越南</option>
+      </select>
+      <input type="search" id="filterSearch" placeholder="搜索商品名 / 备注…" />
+      <button type="button" class="btn btn-primary" id="btnBatchSource">一键免费寻源</button>
+    </div>
+  </section>
+
+  <div class="batch-bar" id="batchSourceBar" hidden role="status">
+    <span id="batchSourceText">正在执行免费国内寻源…</span>
+    <progress id="batchSourceProgress" max="100" value="0"></progress>
+  </div>
+
+  <main class="workspace">
+    <section class="panel list-panel">
+      <table class="sku-table">
+        <thead>
+          <tr>
+            <th>商品</th>
+            <th>海外价 &amp; 销量</th>
+            <th>工厂价 / 拿货上限</th>
+            <th class="num">预估净利</th>
+            <th>状态 &amp; 理由</th>
+          </tr>
+        </thead>
+        <tbody id="skuTableBody">
+          <tr><td colspan="5" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <aside class="panel detail-panel" id="detailPanel">
+      <div class="empty-detail">点击左侧任意商品查看费用拆解、真实报价与核价操作。</div>
+    </aside>
+  </main>
+  </div>
+
+  <main class="panel reverse-workspace" id="reverseWorkspace" hidden>
+    <div class="reverse-header">
+      <h2>国内商品反查</h2>
+      <button type="button" class="btn" id="btnBoardWorkspace">← 返回选品结果</button>
+    </div>
+    <section aria-labelledby="reverseEstimateHeading">
+      <h3 id="reverseEstimateHeading">试算达标售价</h3>
+      <form id="formReverseEstimate">
+        <fieldset class="reverse-fields" id="reverseProductFields" aria-label="国内商品信息">
+          <label>商品名称<input id="reverseTitle" maxlength="240" /></label>
+          <label>1688 或义乌购商品链接<input id="reverseSupplierUrl" type="url" /></label>
+          <label>进货单价（元）<input id="reverseCost" type="number" min="0" step="any" required /></label>
+          <label>克重（g）<input id="reverseWeight" type="number" min="0" step="any" required /></label>
+          <label>起订量（件）<input id="reverseMoq" type="number" min="1" step="1" required value="1" /></label>
+          <button type="submit" class="btn btn-primary">免费试算</button>
+        </fieldset>
+      </form>
+      <p class="work-feedback" id="reverseEstimateFeedback" role="status"></p>
+      <div class="reverse-table" id="reverseEstimateTable" hidden>
+        <table class="sku-table">
+          <thead><tr><th scope="col">站点</th><th scope="col">平台</th><th scope="col">达标最低售价</th><th scope="col">首批资金（含缓冲）</th></tr></thead>
+          <tbody id="reverseEstimateRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="reverse-section" id="reverseSearchSection" aria-labelledby="reverseSearchHeading" hidden>
+      <h3 id="reverseSearchHeading">反查海外售价与月销</h3>
+      <form id="formReverseSearch">
+        <fieldset class="reverse-query-fields" id="reverseQueryFields" aria-label="海外反查条件">
+          <div class="workflow-actions">
+            <button type="button" class="btn" id="btnPrepareReverseKeywords">生成站点关键词</button>
+            <label>每通道最多采集条数 <input id="reverseLimit" type="number" min="1" max="50" step="1" value="10" required /></label>
+          </div>
+          <p class="work-feedback" id="reverseKeywordsFeedback" role="status"></p>
+          <div class="reverse-table">
+            <table class="sku-table reverse-query-table">
+              <thead><tr><th scope="col">站点</th><th scope="col">搜索关键词</th><th scope="col">Shopee</th><th scope="col">TikTok Shop</th></tr></thead>
+              <tbody id="reverseQueryRows"></tbody>
+            </table>
+          </div>
+          <div class="workflow-actions reverse-submit">
+            <button type="submit" class="btn btn-primary">调用 Apify 并保存 SKU</button>
+            <span class="work-note">勾选需要反查的通道。未命中缓存时使用本机 Apify 额度。</span>
+          </div>
+        </fieldset>
+      </form>
+      <p class="work-feedback" id="reverseSearchFeedback" role="status"></p>
+      <ul class="reverse-results" id="reverseResults" hidden></ul>
+      <button type="button" class="btn" id="btnOpenReverseSku" hidden>查看已保存的 SKU</button>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <!-- Import & Apify Pipeline Modal -->
+  <dialog class="modal modal-wide" id="modalImport">
+    <form method="dialog" id="formImport">
+      <h3>导入榜单文件（CSV / TSV / JSON）</h3>
+      <div class="dropzone" id="dropZone">
+        拖拽 Shopdora / EchoTik / Kalodata / FastMoss / 榜单导出文件到这里，或点击选择
+        <input type="file" id="importFileInput" accept=".csv,.tsv,.json" />
+      </div>
+      <div class="form-row">
+        <label>默认站点（缺站点列时生效）
+          <select id="importMarket">
+            <option value="">自动识别</option>
+            <option value="MY">MY</option><option value="SG">SG</option>
+            <option value="PH">PH</option><option value="TH">TH</option><option value="VN">VN</option>
+          </select>
+        </label>
+        <label>默认平台（缺平台列时生效）
+          <select id="importPlatform">
+            <option value="">自动识别</option>
+            <option value="shopee">Shopee</option>
+            <option value="tiktok">TikTok Shop</option>
+          </select>
+        </label>
+      </div>
+      <label class="chk"><input type="checkbox" id="importAutoSource" checked /> 导入后自动免费寻源（百度爱采购 + 义乌购）</label>
+      <p class="work-feedback" id="importFeedback" role="status"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="btnSubmitImport">导入并自动算费</button>
+      </div>
+    </form>
+
+    <hr class="modal-sep" />
+    <details class="apify-panel" id="apifyPanel">
+      <summary>在线 Apify 采集与额度设置</summary>
+      <div class="apify-budget">
+        <span id="apifyBudgetLabel" role="status">正在读取 Apify 月度额度…</span>
+        <progress id="apifyBudgetBar" aria-label="本机 Apify 月度预留额度" max="100" value="0" hidden></progress>
+      </div>
+      <form class="apify-search" id="formApifySearch">
+        <label>站点
+          <select id="apifyMarket">
+            <option value="MY" selected>MY 马来西亚</option><option value="SG">SG 新加坡</option>
+            <option value="PH">PH 菲律宾</option><option value="TH">TH 泰国</option><option value="VN">VN 越南</option>
+          </select>
+        </label>
+        <label>平台
+          <select id="apifyPlatform"><option value="tiktok">TikTok Shop</option><option value="shopee">Shopee</option></select>
+        </label>
+        <label class="apify-keyword">搜索关键词<input id="apifyKeyword" type="search" required /></label>
+        <label>条数<input id="apifyLimit" type="number" min="1" max="50" step="1" value="15" required /></label>
+        <label class="chk"><input id="apifyRefresh" type="checkbox" /> 强制刷新</label>
+        <label class="chk"><input id="apifyAutoSource" type="checkbox" checked /> 采完自动免费寻源</label>
+        <button type="submit" class="btn btn-primary" id="btnApifySearch">采集并入库</button>
+      </form>
+      <p class="apify-feedback" id="apifyFeedback" role="status" hidden></p>
+
+      <details class="apify-settings" id="apifySettingsDetails">
+        <summary>Apify Actor 与 Token 配置</summary>
+        <div class="apify-config">
+          <form id="formApifyActor">
+            <div class="form-grid">
+              <label>平台
+                <select id="apifyActorPlatform"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option></select>
+              </label>
+              <label>Actor ID<input id="apifyActorId" required /></label>
+            </div>
+            <label class="apify-field">输入字段映射（JSON）
+              <textarea id="apifyActorMapping" rows="3" spellcheck="false" required aria-describedby="apifyMappingHint"></textarea>
+            </label>
+            <p class="apify-hint" id="apifyMappingHint">示例 <code>{"keyword":"$keyword","country":"$market","maxItems":"$limit"}</code>。</p>
+            <button type="submit" class="btn" id="btnApifyActor">保存 Actor</button>
+          </form>
+          <form id="formApifyToken">
+            <label class="apify-field">Apify Token <input id="apifyToken" type="password" autocomplete="new-password" required aria-describedby="apifyTokenStatus" /></label>
+            <p class="apify-hint" id="apifyTokenStatus">正在读取配置…</p>
+            <button type="submit" class="btn" id="btnApifyToken">保存 Token</button>
+          </form>
+        </div>
+        <p class="apify-feedback" id="apifyConfigFeedback" role="status" hidden></p>
+      </details>
+    </details>
+  </dialog>
+
+  <!-- Add SKU Modal -->
+  <dialog class="modal" id="modalAdd">
+    <form method="dialog" id="formAdd">
+      <h3>手工新增 SKU</h3>
+      <div class="form-grid">
+        <label>商品中文名 *<input id="addName" required placeholder="例：桌夹式铝合金耳机挂架" /></label>
+        <label>克重 (g) *<input id="addWeight" type="number" step="any" min="0.1" required value="100" /></label>
+        <label>国内进货单价 (CNY)<input id="addCost" type="number" step="0.01" min="0.01" placeholder="例：7.50" /></label>
+        <label>起订量 (MOQ)<input id="addMoq" type="number" step="1" min="1" value="5" /></label>
+        <label>发货省份<input id="addProvince" placeholder="广东省 / 浙江省" /></label>
+        <label>国内整批运费 (CNY)<input id="addFreight" type="number" step="0.01" min="0" placeholder="选填，包邮填0" /></label>
+        <label>海外观测站点
+          <select id="addMarket">
+            <option value="">暂不填（先反推底价）</option>
+            <option value="SG">SG</option><option value="MY">MY</option><option value="PH">PH</option>
+            <option value="TH">TH</option><option value="VN">VN</option>
+          </select>
+        </label>
+        <label>海外平台
+          <select id="addPlatform"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option></select>
+        </label>
+        <label>海外当地售价<input id="addRetail" type="number" step="0.01" min="0.01" placeholder="当地币售价" /></label>
+        <label>海外月销量<input id="addSales" type="number" step="1" min="0" placeholder="例：200" /></label>
+      </div>
+      <p class="work-feedback" id="addFeedback" role="status"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="btnSubmitAdd">保存并测算</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings Modal -->
+  <dialog class="modal" id="modalSettings">
+    <form method="dialog" id="formSettings">
+      <h3>稳健副业档筛选门槛（保存后自动全库重算）</h3>
+      <div class="form-grid">
+        <label>目标常态净利率 (如 0.10)<input id="setMargin" type="number" step="0.01" min="0.01" max="0.95" required /></label>
+        <label>单件最低净利缓冲 (CNY)<input id="setMinProfit" type="number" step="0.1" min="0" required /></label>
+        <label>首批库存资金参考线（货款+国内运费+25%缓冲，弱约束，CNY）<input id="setMaxCash" type="number" step="1" min="1" required /></label>
+        <label>默认测款套数<input id="setBatchSets" type="number" min="1" required /></label>
+        <label>海外月销下限<input id="setMinSales" type="number" min="0" required /></label>
+        <label>海外月销上限<input id="setMaxSales" type="number" min="0" required /></label>
+        <label>最低累计销量（无月销时）<input id="setMinCumSales" type="number" min="0" required /></label>
+        <label>克重下限 (g)<input id="setMinWeight" type="number" min="1" required /></label>
+        <label>克重上限 (g)<input id="setMaxWeight" type="number" min="1" required /></label>
+      </div>
+      <label class="chk" style="margin-top:8px"><input id="setStrictCapital" type="checkbox" /> 严格资金硬上限（开启后超首批库存参考线将阻断通过）</label>
+      <p class="work-feedback" id="settingsFeedback" role="status"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close>取消</button>
+        <button type="submit" class="btn btn-primary" id="btnSubmitSettings">保存并全库重算</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="modalLlm">
+    <form method="dialog" id="formLlm">
+      <h3>翻译设置</h3>
+      <p class="work-note">工作台可直接使用本地关键词助手。配置 OpenAI 兼容接口后，生成关键词时会使用该接口。</p>
+      <fieldset class="form-grid llm-fields" id="llmFields" aria-label="可选翻译接口">
+        <label>Base URL<input id="llmBaseUrl" type="url" maxlength="500" placeholder="https://api.example.com/v1" /></label>
+        <label>模型<input id="llmModel" maxlength="200" /></label>
+        <label>API Key<input id="llmApiKey" type="password" maxlength="2048" autocomplete="new-password" aria-describedby="llmKeyStatus" /></label>
+        <div>
+          <p class="work-feedback" id="llmKeyStatus"></p>
+          <label class="chk llm-clear"><input id="llmClearKey" type="checkbox" /> 清除已保存的密钥</label>
+        </div>
+      </fieldset>
+      <p class="work-feedback" id="llmFeedback" role="status"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close>关闭</button>
+        <button type="submit" class="btn btn-primary" id="btnSaveLlm">保存翻译设置</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="modalBrowserPairing" aria-labelledby="browserPairingTitle">
+    <h3 id="browserPairingTitle">浏览器扩展配对</h3>
+    <p class="work-note">打开 browser-helper 扩展的工作台配对设置，填写下方端口并粘贴配对码，即可从商品页推送核价。</p>
+    <dl class="pairing-details">
+      <dt>本机工作台端口</dt><dd><code id="browserPairingPort">—</code></dd>
+      <dt>当前配对码</dt><dd><code id="browserPairingMasked">—</code></dd>
+    </dl>
+    <div class="workflow-actions">
+      <button type="button" class="btn btn-primary" id="btnCopyBrowserPairing" disabled>复制配对码</button>
+      <button type="button" class="btn" id="btnRevealBrowserPairing" aria-controls="browserPairingSecret" aria-expanded="false" disabled>显示配对码</button>
+      <button type="button" class="btn" id="btnRotateBrowserPairing" disabled>更换配对码</button>
+    </div>
+    <label class="pairing-secret" id="browserPairingSecret" hidden>
+      完整配对码
+      <input id="browserPairingToken" type="text" readonly autocomplete="off" autocapitalize="off" spellcheck="false" />
+    </label>
+    <p class="work-feedback" id="browserPairingFeedback" role="status"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn" data-close>关闭</button>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

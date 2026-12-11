@@ -1,4 +1,0 @@
-interface:
-  display_name: "东南亚轻小件选品与全链路核利"
-  short_description: "面向泰马越菲新五国 Shopee 与 TikTok Shop，联动义乌购/1688 自动核算运费、税费、佣金与净利"
-  default_prompt: "使用 $sea-product-opportunity 帮我在东南亚跨境直邮五国（PH/MY/SG/TH/VN）调研适合小资金起步的轻小件商品，对比义乌购和 1688 源头拿货价，自动算清义乌/东莞集运仓运费、跨境藏价、2026 各国税费、平台佣金、广告与退货损耗，筛出真正有利润的可试卖款式。"

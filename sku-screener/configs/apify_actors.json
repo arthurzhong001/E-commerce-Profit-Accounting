@@ -1,0 +1,50 @@
+{
+  "shopee": {
+    "actor_id": "gio21~shopee-scraper",
+    "estimate_usd": 0.25,
+    "min_items": 10,
+    "supported_markets": ["SG", "MY", "PH", "TH", "VN"],
+    "input_mapping": {
+      "country": "$market",
+      "keywords": ["$keyword"],
+      "maxItems": "$limit"
+    },
+    "output_mapping": {
+      "product_id": ["item_id", "itemId", "itemid", "productId", "id"],
+      "title": ["name", "title", "productName"],
+      "url": ["url", "productUrl", "product_url", "link"],
+      "image": ["image", "image_url", "imageUrl", "images.0"],
+      "price": ["price", "price_min", "priceMin", "salePrice"],
+      "price_max": ["price_max", "priceMax", "maxPrice"],
+      "currency": ["currency", "currencyCode"],
+      "country": ["country", "countryCode", "market"],
+      "monthly_sales": ["monthly_sales", "monthlySales", "sold_30d", "sales30d"],
+      "sales_raw": ["historicalSoldEstimated", "sold_count", "historical_sold", "historicalSold", "sold", "sales", "salesVolume"]
+    }
+  },
+  "tiktok": {
+    "actor_id": "pro100chok~tiktok-shop-scraper-usage",
+    "estimate_usd": 0.08,
+    "supported_markets": ["SG", "MY", "PH", "TH", "VN"],
+    "input_mapping": {
+      "region": "$market_lower",
+      "scrapeType": "search",
+      "searchKeywords": ["$keyword"],
+      "maxItems": "$limit",
+      "sortBy": "relevance",
+      "includeReviews": false
+    },
+    "output_mapping": {
+      "product_id": ["productId", "product_id", "id"],
+      "title": ["title", "name", "productTitle", "product_name"],
+      "url": ["productUrl", "url", "product_url", "link"],
+      "image": ["imageUrls.0", "image", "image_url", "imageUrl", "images.0", "thumbnail"],
+      "price": ["currentPrice", "price", "sale_price", "salePrice"],
+      "price_max": ["price_max", "priceMax"],
+      "currency": ["currency", "currencyCode"],
+      "country": ["storefront", "region", "country", "countryCode"],
+      "monthly_sales": ["monthly_sales", "monthlySales", "sales30d"],
+      "sales_raw": ["salesVolume", "soldCount", "sold_count", "sold", "sales"]
+    }
+  }
+}

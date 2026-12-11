@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "东南亚选品 · 手动补采",
+  "version": "0.5.0",
+  "minimum_chrome_version": "111",
+  "description": "核实 Shopee、TikTok Shop、1688 和义乌购的商品规格与价格，推送到本机 SKU 工作台。",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {"service_worker": "worker.js"},
+  "action": {"default_popup": "popup.html"}
+}

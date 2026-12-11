@@ -1,8 +1,10 @@
 /*
 !/.gitignore
 !/README.md
-!/sea-product-research/
-!/sea-product-opportunity/
+!/AGENTS.md
+!/.agents/
+!/docs/
+!/sku-screener/
 
 __pycache__/
 *.py[cod]
@@ -15,8 +17,3 @@ node_modules/
 *.key
 id_ed25519*
 id_rsa*
-
-/sea-product-research/inputs/
-/sea-product-research/imports/
-/sea-product-research/studies/
-/sea-product-research/reports/
