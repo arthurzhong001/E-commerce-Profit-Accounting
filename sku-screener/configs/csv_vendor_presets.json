@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "presets": {
+    "zhixia": {
+      "display_name": "知虾 (ZhiXia)",
+      "default_platform": "shopee",
+      "detect_headers": [
+        "当地售价", "店铺类型", "本土/跨境", "国家站点", "三级类目", "Shopee链接", "近30天销量", "总销量"
+      ],
+      "aliases": {
+        "slug": ["商品ID", "产品ID", "Item ID", "item_id", "itemid", "商品编号", "产品编号"],
+        "title": ["商品标题", "商品名称", "产品标题", "产品名称", "Product Name", "Item Name", "Listing Title"],
+        "market": ["国家站点", "站点", "所属站点", "国家/地区", "Site", "Marketplace", "Region"],
+        "price_local": ["当地售价", "折后价", "折扣价", "现价", "促销价", "最低价", "售价", "价格", "Selling Price", "Local Price", "Price", "原价", "Original Price"],
+        "currency": ["币种", "货币", "Currency"],
+        "monthly_sales": ["近30天销量", "30天销量", "月销量", "近30日销量", "30日销量", "近30天出单量", "月售", "30天出单", "Monthly Sales", "Monthly Sold", "Sold (30d)", "30-Day Sales", "Units Sold (Last 30 Days)"],
+        "cumulative_sales": ["总销量", "累计销量", "历史销量", "历史总销量", "Historical Sold", "Total Sold", "Cumulative Sales"],
+        "sales_period": ["统计周期", "时间范围", "周期", "Period", "Date Range"],
+        "url": ["Shopee链接", "商品链接", "产品链接", "详情页链接", "Item URL", "Product URL", "Listing URL"],
+        "image_url": ["主图", "商品主图", "商品图片", "图片链接", "Image URL", "Thumbnail"],
+        "shop_name": ["店铺名称", "店铺名", "卖家名称", "Shop Name"],
+        "shop_id": ["店铺ID", "Shop ID", "shop_id"],
+        "seller_type": ["店铺类型", "本土/跨境", "卖家类型", "Shop Type", "Seller Type"],
+        "location": ["发货地", "所在地", "货源地", "Ship From", "Location"],
+        "rating": ["商品评分", "评分", "星级", "Rating", "Item Rating"],
+        "category": ["三级类目", "一级类目", "类目", "商品分类", "Category"],
+        "keyword": ["关键词", "搜索词", "Keyword"]
+      }
+    },
+    "dianba": {
+      "display_name": "电霸 (DianBa)",
+      "default_platform": "shopee",
+      "detect_headers": [
+        "30日销量", "近30日销量", "历史销量", "历史总销量", "折后价", "产品标题", "发货地", "所属站点"
+      ],
+      "aliases": {
+        "slug": ["商品ID", "产品ID", "商品编号", "产品编号", "Item ID", "item_id", "itemid"],
+        "title": ["产品标题", "商品标题", "产品名称", "商品名称", "Product Name", "Item Name", "Listing Title"],
+        "market": ["所属站点", "站点", "国家站点", "国家/地区", "Site", "Marketplace", "Region"],
+        "price_local": ["折后价", "折扣价", "现价", "当地售价", "促销价", "最低价", "售价", "价格", "Selling Price", "Local Price", "Price", "原价", "Original Price"],
+        "currency": ["币种", "货币", "Currency"],
+        "monthly_sales": ["30日销量", "近30日销量", "近30天销量", "30天销量", "月销量", "近30天出单量", "月售", "30天出单", "Monthly Sales", "Monthly Sold", "Sold (30d)", "30-Day Sales", "Units Sold (Last 30 Days)"],
+        "cumulative_sales": ["历史销量", "历史总销量", "总销量", "累计销量", "Historical Sold", "Total Sold", "Cumulative Sales"],
+        "sales_period": ["统计周期", "时间范围", "周期", "Period", "Date Range"],
+        "url": ["产品链接", "商品链接", "Shopee链接", "详情页链接", "Item URL", "Product URL", "Listing URL"],
+        "image_url": ["商品主图", "主图", "商品图片", "图片链接", "Image URL", "Thumbnail"],
+        "shop_name": ["店铺名", "店铺名称", "卖家名称", "Shop Name"],
+        "shop_id": ["店铺ID", "Shop ID", "shop_id"],
+        "seller_type": ["卖家类型", "店铺类型", "本土/跨境", "Seller Type", "Shop Type"],
+        "location": ["发货地", "货源地", "所在地", "Ship From", "Location"],
+        "rating": ["商品评分", "评分", "星级", "Rating", "Item Rating"],
+        "category": ["类目", "一级类目", "三级类目", "商品分类", "Category"],
+        "keyword": ["关键词", "搜索词", "Keyword"]
+      }
+    },
+    "xiapu": {
+      "display_name": "虾扑 (XiaPu)",
+      "default_platform": "shopee",
+      "detect_headers": [
+        "累计销量", "售价", "近30天出单量", "30天出单", "卖家类型", "货源地", "商品主图", "详情页链接"
+      ],
+      "aliases": {
+        "slug": ["产品编号", "商品编号", "商品ID", "产品ID", "Item ID", "item_id", "itemid"],
+        "title": ["商品名称", "商品标题", "产品名称", "产品标题", "Product Name", "Item Name", "Listing Title"],
+        "market": ["站点", "国家站点", "所属站点", "国家/地区", "Site", "Marketplace", "Region"],
+        "price_local": ["促销价", "折后价", "折扣价", "现价", "当地售价", "售价", "最低价", "价格", "Selling Price", "Local Price", "Price", "原价", "Original Price"],
+        "currency": ["币种", "货币", "Currency"],
+        "monthly_sales": ["近30天出单量", "30天出单", "近30天销量", "30天销量", "月销量", "近30日销量", "30日销量", "月售", "Monthly Sales", "Monthly Sold", "Sold (30d)", "30-Day Sales", "Units Sold (Last 30 Days)"],
+        "cumulative_sales": ["累计销量", "总销量", "历史销量", "历史总销量", "Historical Sold", "Total Sold", "Cumulative Sales"],
+        "sales_period": ["统计周期", "时间范围", "周期", "Period", "Date Range"],
+        "url": ["详情页链接", "商品链接", "产品链接", "Shopee链接", "Item URL", "Product URL", "Listing URL"],
+        "image_url": ["商品主图", "主图", "商品图片", "图片链接", "Image URL", "Thumbnail"],
+        "shop_name": ["卖家名称", "店铺名称", "店铺名", "Shop Name"],
+        "shop_id": ["店铺ID", "Shop ID", "shop_id"],
+        "seller_type": ["卖家类型", "店铺类型", "本土/跨境", "Seller Type", "Shop Type"],
+        "location": ["货源地", "发货地", "所在地", "Ship From", "Location"],
+        "rating": ["星级", "商品评分", "评分", "Rating", "Item Rating"],
+        "category": ["商品分类", "类目", "一级类目", "三级类目", "Category"],
+        "keyword": ["搜索词", "关键词", "Keyword"]
+      }
+    },
+    "shopee_seller": {
+      "display_name": "Shopee 卖家中心 (Seller Centre)",
+      "default_platform": "shopee",
+      "detect_headers": [
+        "Product Name", "Original Price", "Item ID", "Site", "Listing Title", "Selling Price", "Item URL", "Historical Sold", "Units Sold (Last 30 Days)"
+      ],
+      "aliases": {
+        "slug": ["Item ID", "item_id", "itemid", "商品ID", "产品ID", "商品编号", "产品编号"],
+        "title": ["Product Name", "Item Name", "Listing Title", "商品名称", "商品标题", "产品名称", "产品标题"],
+        "market": ["Site", "Marketplace", "Region", "站点", "国家站点", "所属站点", "国家/地区"],
+        "price_local": ["Selling Price", "Local Price", "Price", "当地售价", "折后价", "折扣价", "现价", "促销价", "最低价", "售价", "价格", "Original Price", "原价"],
+        "currency": ["Currency", "币种", "货币"],
+        "monthly_sales": ["Units Sold (Last 30 Days)", "Monthly Sales", "Monthly Sold", "Sold (30d)", "30-Day Sales", "近30天销量", "30天销量", "月销量", "近30日销量", "30日销量", "近30天出单量", "月售", "30天出单"],
+        "cumulative_sales": ["Historical Sold", "Total Sold", "Cumulative Sales", "总销量", "累计销量", "历史销量", "历史总销量"],
+        "sales_period": ["Period", "Date Range", "统计周期", "时间范围", "周期"],
+        "url": ["Item URL", "Product URL", "Listing URL", "Shopee链接", "商品链接", "产品链接", "详情页链接"],
+        "image_url": ["Image URL", "Thumbnail", "主图", "商品主图", "商品图片", "图片链接"],
+        "shop_name": ["Shop Name", "店铺名称", "店铺名", "卖家名称"],
+        "shop_id": ["Shop ID", "shop_id", "店铺ID"],
+        "seller_type": ["Shop Type", "Seller Type", "店铺类型", "卖家类型", "本土/跨境"],
+        "location": ["Ship From", "Location", "发货地", "所在地", "货源地"],
+        "rating": ["Item Rating", "Rating", "商品评分", "评分", "星级"],
+        "category": ["Category", "类目", "一级类目", "三级类目", "商品分类"],
+        "keyword": ["Keyword", "关键词", "搜索词"]
+      }
+    },
+    "kalodata": {
+      "display_name": "Kalodata (TikTok)",
+      "default_platform": "tiktok",
+      "detect_headers": [
+        "Sold (30d)", "30-Day Sales", "Avg. Unit Price", "GMV (30d)", "Creator Count", "Product URL", "Marketplace"
+      ],
+      "aliases": {
+        "slug": ["Item ID", "item_id", "itemid", "商品ID", "产品ID", "商品编号", "产品编号"],
+        "title": ["Product Name", "Listing Title", "Item Name", "商品标题", "商品名称", "产品标题", "产品名称"],
+        "market": ["Region", "Marketplace", "Site", "国家/地区", "站点", "国家站点", "所属站点"],
+        "price_local": ["Selling Price", "Local Price", "Price", "Avg. Unit Price", "当地售价", "折后价", "折扣价", "现价", "促销价", "最低价", "售价", "价格", "Original Price", "原价"],
+        "currency": ["Currency", "币种", "货币"],
+        "monthly_sales": ["Sold (30d)", "30-Day Sales", "Monthly Sales", "Monthly Sold", "Units Sold (Last 30 Days)", "近30天销量", "30天销量", "月销量", "近30日销量", "30日销量", "近30天出单量", "月售", "30天出单"],
+        "cumulative_sales": ["Total Sold", "Historical Sold", "Cumulative Sales", "总销量", "累计销量", "历史销量", "历史总销量"],
+        "sales_period": ["Date Range", "Period", "统计周期", "时间范围", "周期"],
+        "url": ["Product URL", "Listing URL", "Item URL", "商品链接", "产品链接", "详情页链接", "Shopee链接"],
+        "image_url": ["Thumbnail", "Image URL", "主图", "商品主图", "商品图片", "图片链接"],
+        "shop_name": ["Shop Name", "店铺名称", "店铺名", "卖家名称"],
+        "shop_id": ["Shop ID", "shop_id", "店铺ID"],
+        "seller_type": ["Shop Type", "Seller Type", "店铺类型", "卖家类型", "本土/跨境"],
+        "location": ["Location", "Ship From", "发货地", "所在地", "货源地"],
+        "rating": ["Rating", "Item Rating", "商品评分", "评分", "星级"],
+        "category": ["Category", "类目", "一级类目", "三级类目", "商品分类"],
+        "keyword": ["Keyword", "关键词", "搜索词"]
+      }
+    },
+    "fastmoss": {
+      "display_name": "FastMoss (TikTok)",
+      "default_platform": "tiktok",
+      "detect_headers": [
+        "小店名称", "带货达人数", "关联视频数", "近30天销售额", "国家/地区", "商品售价"
+      ],
+      "aliases": {
+        "slug": ["商品ID", "产品ID", "商品编号", "产品编号", "Item ID", "item_id", "itemid"],
+        "title": ["商品名称", "商品标题", "产品名称", "产品标题", "Product Name", "Item Name", "Listing Title"],
+        "market": ["国家/地区", "站点", "国家站点", "所属站点", "Region", "Marketplace", "Site"],
+        "price_local": ["商品售价", "当地售价", "折后价", "折扣价", "现价", "促销价", "最低价", "售价", "价格", "Selling Price", "Local Price", "Price", "原价", "Original Price"],
+        "currency": ["币种", "货币", "Currency"],
+        "monthly_sales": ["近30天销量", "30天销量", "月销量", "近30日销量", "30日销量", "近30天出单量", "月售", "30天出单", "Monthly Sales", "Monthly Sold", "Sold (30d)", "30-Day Sales", "Units Sold (Last 30 Days)"],
+        "cumulative_sales": ["总销量", "累计销量", "历史销量", "历史总销量", "Historical Sold", "Total Sold", "Cumulative Sales"],
+        "sales_period": ["统计周期", "时间范围", "周期", "Period", "Date Range"],
+        "url": ["商品链接", "产品链接", "详情页链接", "Shopee链接", "Product URL", "Item URL", "Listing URL"],
+        "image_url": ["商品主图", "主图", "商品图片", "图片链接", "Image URL", "Thumbnail"],
+        "shop_name": ["小店名称", "店铺名称", "店铺名", "卖家名称", "Shop Name"],
+        "shop_id": ["店铺ID", "Shop ID", "shop_id"],
+        "seller_type": ["店铺类型", "卖家类型", "本土/跨境", "Shop Type", "Seller Type"],
+        "location": ["所在地", "发货地", "货源地", "Location", "Ship From"],
+        "rating": ["商品评分", "评分", "星级", "Rating", "Item Rating"],
+        "category": ["一级类目", "类目", "三级类目", "商品分类", "Category"],
+        "keyword": ["关键词", "搜索词", "Keyword"]
+      }
+    }
+  }
+}

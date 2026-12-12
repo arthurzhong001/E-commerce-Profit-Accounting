@@ -125,7 +125,8 @@ def canonicalize_source_url(source_type: str, url: str | None) -> str | None:
 
 
 _SALES_NUM_RE = re.compile(
-    r'(?:(?:每月售出|已售(?:出)?|月销)\s*)?(\d+(?:[.,]\d+)?)\s*(万|千|rb|k|m)?\+?',
+    r'(?:(?:近?30[天日](?:销量|出单量?)|每月售出|已售(?:出)?|月销(?:量)?|累计销量|总销量)\s*[:：]?\s*)?'
+    r'(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)\s*(万|千|rb|w|k|m)?\+?',
     re.I,
 )
 _SHOPEE_SHOP_RE = re.compile(r'(?:-i\.|/product/)(\d+)[./](\d+)', re.I)
@@ -134,7 +135,7 @@ _TIKTOK_TAG_RE = re.compile(r'/tag/([^/?#]+)', re.I)
 
 
 def parse_sales_count_est(hint: str | None) -> int | None:
-    """Parse observed_sales_hint (e.g. 已售出571 / 1.2k sold / 10rb+ terjual / 33.5K views) to int."""
+    """Parse observed_sales_hint (e.g. 已售出571 / 1.2万 / 1.2k sold / 10rb+ terjual / 1,200) to int."""
     raw = str(hint or '').strip()
     if not raw:
         return None
@@ -145,7 +146,7 @@ def parse_sales_count_est(hint: str | None) -> int | None:
     unit = (m.group(2) or '').lower()
     if ',' in num_str and '.' not in num_str:
         parts = num_str.split(',')
-        if unit in ('rb', 'k', 'm', '万', '千') or (len(parts) == 2 and len(parts[1]) <= 2):
+        if unit in ('rb', 'k', 'm', 'w', '万', '千') or (len(parts) == 2 and len(parts[1]) <= 2):
             num_str = num_str.replace(',', '.')
         else:
             num_str = num_str.replace(',', '')
@@ -157,7 +158,7 @@ def parse_sales_count_est(hint: str | None) -> int | None:
         return None
     if not math.isfinite(val) or val < 0:
         return None
-    mult = {'k': 1_000, 'rb': 1_000, '千': 1_000, '万': 10_000, 'm': 1_000_000}.get(unit, 1)
+    mult = {'k': 1_000, 'rb': 1_000, '千': 1_000, 'w': 10_000, '万': 10_000, 'm': 1_000_000}.get(unit, 1)
     return int(round(val * mult))
 
 
@@ -1294,18 +1295,35 @@ _APIFY_SOURCE_MAP: dict[tuple[str, str], str] = {
 }
 
 _CSV_COL_ALIASES: dict[str, tuple[str, ...]] = {
-    'title': ('title', 'name', 'product_title', 'product_name', '商品标题', '产品名称', '标题', '商品名称'),
-    'source_url': ('source_url', 'url', 'product_url', 'link', '商品链接', '链接', '详情链接'),
-    'thumbnail_url': ('thumbnail_url', 'image', 'image_url', 'thumbnail', '主图', '图片链接'),
-    'price': ('observed_price_local', 'price', 'price_local', 'sale_price', '售价', '价格', '单价'),
+    'title': ('title', 'name', 'product_title', 'product_name', 'product name', 'item name', 'listing title', '商品标题', '商品名称', '产品标题', '产品名称', '标题'),
+    'url': ('source_url', 'url', 'product_url', 'product url', 'item url', 'listing url', 'link', 'shopee链接', '商品链接', '产品链接', '详情页链接', '详情链接', '链接'),
+    'image_url': ('thumbnail_url', 'image_url', 'image url', 'image', 'thumbnail', '主图', '商品主图', '商品图片', '图片链接'),
+    'price_local': (
+        'observed_price_local', '当地售价', '折后价', '折扣价', '现价', '促销价', '最低价',
+        'selling price', 'local price', 'sale_price', 'price_local', 'price', '售价', '商品售价', '价格', '单价',
+        'original price', '原价',
+    ),
     'currency': ('observed_currency', 'currency', '币种', '货币'),
-    'sales': ('observed_sales_hint', 'monthly_sales', 'sales', 'sold', 'sales_count_est', '月销', '月销量', '销量', '已售'),
-    'location': ('location', 'ship_from', 'origin', '发货地', '所在地', 'is_local_seller_hint', 'is_local', '本土'),
+    'monthly_sales': (
+        '近30天销量', '30天销量', '月销量', '近30日销量', '30日销量', '近30天出单量', '月售', '30天出单',
+        'monthly_sales', 'monthly sales', 'monthly sold', 'sold (30d)', '30-day sales', 'units sold (last 30 days)',
+        'observed_sales_hint', 'sales_count_est', '月销', 'sales', 'sold', '销量', '已售',
+    ),
+    'cumulative_sales': ('总销量', '累计销量', '历史销量', '历史总销量', 'historical sold', 'total sold', 'cumulative sales'),
+    'seller_type': ('店铺类型', '卖家类型', '本土/跨境', 'shop type', 'seller type', 'is_local_seller_hint', 'is_local', '本土'),
+    'location': ('发货地', '所在地', '货源地', 'ship from', 'ship_from', 'location', 'origin'),
     'keyword': ('search_keyword', 'keyword', '关键词', '搜索词'),
-    'shop_id': ('shop_id', 'seller_id', '店铺id', '卖家id'),
+    'shop_id': ('shop_id', 'shop id', 'seller_id', '店铺id', '卖家id'),
 }
-_OVERSEAS_LOC_RE = re.compile(r'(?:海外|中国大陆|中国台湾|overseas|mainland\s*china|\bchina\b)', re.I)
-_LOCAL_LOC_RE = re.compile(r'(?:本地|马来西亚|雪兰莪|吉隆坡|槟城|柔佛|新加坡|\b(?:local|malaysia|selangor|kuala\s*lumpur|penang|pulau\s*pinang|johor|singapore)\b)', re.I)
+_LOCAL_WAREHOUSE_OR_SHOP_RE = re.compile(r'(?:海外仓|本土仓|本地仓|本土店|本地店)', re.I)
+_OVERSEAS_LOC_RE = re.compile(
+    r'(?:跨境店|跨境|中国大陆|中国发货|中国台湾|海外|cross[-_\s]?border|overseas|mainland|\bchina\b)',
+    re.I,
+)
+_LOCAL_LOC_RE = re.compile(
+    r'(?:本土|本地|马来西亚|新加坡|雪兰莪|吉隆坡|槟城|柔佛|\b(?:local|domestic|malaysia|selangor|kuala\s*lumpur|penang|pulau\s*pinang|johor|singapore)\b)',
+    re.I,
+)
 
 
 def fetch_discovery_apify(
@@ -1375,18 +1393,21 @@ def fetch_discovery_apify(
     }
 
 
-def _parse_local_flag(val: Any) -> int | None:
+def _parse_local_flag(val: Any) -> bool | None:
     s = str(val or '').strip()
     if not s:
         return None
-    if s.lower() in ('1', 'true', 'yes', 'y', '是', '本土', '本地'):
-        return 1
-    if s.lower() in ('0', 'false', 'no', 'n', '否', '跨境', '海外'):
-        return 0
+    low = s.lower()
+    if low in ('1', 'true', 'yes', 'y', '是', '本土', '本土店', '本地', '本地店', '本地仓', '海外仓', 'local', 'domestic'):
+        return True
+    if low in ('0', 'false', 'no', 'n', '否', '跨境', '跨境店', '海外', 'overseas', 'cross-border', 'crossborder'):
+        return False
+    if _LOCAL_WAREHOUSE_OR_SHOP_RE.search(s):
+        return True
     if _OVERSEAS_LOC_RE.search(s):
-        return 0
+        return False
     if _LOCAL_LOC_RE.search(s):
-        return 1
+        return True
     return None
 
 
@@ -1397,6 +1418,7 @@ def import_discovery_csv(
     category_bucket: str,
     source_type: str,
     search_keyword: str | None = None,
+    preset: str = 'auto',
 ) -> dict[str, Any]:
     """Import third-party/seller-center CSV or TSV into discovery_candidates (is_hypothesis=1)."""
     import csv
@@ -1414,42 +1436,55 @@ def import_discovery_csv(
     reader = csv.DictReader(lines, delimiter=delim)
     if not reader.fieldnames:
         raise ValueError('CSV/TSV 文件缺少表头')
-    norm_headers = {h.strip().lower().lstrip('\ufeff'): h for h in reader.fieldnames if h}
-    col_map: dict[str, str] = {}
-    for canonical, aliases in _CSV_COL_ALIASES.items():
-        for alias in aliases:
-            if alias.lower() in norm_headers:
-                col_map[canonical] = norm_headers[alias.lower()]
-                break
+    col_map, detected_preset = importer.resolve_csv_headers(
+        list(reader.fieldnames), preset=preset, base_aliases=_CSV_COL_ALIASES,
+    )
     if 'title' not in col_map:
         raise ValueError('CSV/TSV 缺少标题列（支持 title / name / 商品标题 / 产品名称）')
     default_cur = 'SGD' if source_type in ('shopee_sg_list', 'tiktok_sg_video') else ('MYR' if source_type in ('shopee_my_list', 'tiktok_my_video') else None)
+    price_header_cur = importer.extract_currency_from_text(col_map.get('price_local') or '')
     items: list[dict[str, Any]] = []
     for row in reader:
         title = str(row.get(col_map['title']) or '').strip()
         if not title:
             continue
-        raw_price = re.sub(r'[^\d.,-]', '', str(row.get(col_map.get('price', '')) or '')).replace(',', '')
-        raw_sales = str(row.get(col_map.get('sales', '')) or '').strip()
+        raw_price_cell = str(row.get(col_map.get('price_local', '')) or '').strip()
+        parsed_price_dec, price_sym_cur = importer.parse_price_local(raw_price_cell)
+        observed_price = float(parsed_price_dec) if parsed_price_dec is not None else None
+        observed_cur = (
+            str(row.get(col_map.get('currency', '')) or '').strip().upper()
+            or price_sym_cur
+            or price_header_cur
+            or default_cur
+        )
+        raw_sales = (
+            str(row.get(col_map.get('monthly_sales', '')) or '').strip()
+            or str(row.get(col_map.get('cumulative_sales', '')) or '').strip()
+        )
+        local_flag = _parse_local_flag(row.get(col_map.get('seller_type', '')))
+        if local_flag is None:
+            local_flag = _parse_local_flag(row.get(col_map.get('location', '')))
         items.append({
             'source_type': source_type,
-            'source_url': str(row.get(col_map.get('source_url', '')) or '').strip() or None,
+            'source_url': str(row.get(col_map.get('url', '')) or '').strip() or None,
             'title': title,
-            'thumbnail_url': str(row.get(col_map.get('thumbnail_url', '')) or '').strip() or None,
-            'observed_price_local': _safe_finite_float(raw_price),
-            'observed_currency': str(row.get(col_map.get('currency', '')) or '').strip().upper() or default_cur,
+            'thumbnail_url': str(row.get(col_map.get('image_url', '')) or '').strip() or None,
+            'observed_price_local': observed_price,
+            'observed_currency': observed_cur,
             'observed_sales_hint': raw_sales or None,
             'sales_count_est': parse_sales_count_est(raw_sales),
-            'is_local_seller_hint': _parse_local_flag(row.get(col_map.get('location', ''))),
+            'is_local_seller_hint': local_flag,
             'search_keyword': str(row.get(col_map.get('keyword', '')) or '').strip() or search_keyword,
             'shop_id': str(row.get(col_map.get('shop_id', '')) or '').strip() or None,
         })
     if not items:
         raise ValueError('CSV/TSV 中未读取到有效候选商品行')
-    return ingest_discovery_payload(conn, {
+    res = ingest_discovery_payload(conn, {
         'mode': 'list',
         'category_bucket': category_bucket,
         'source_type': source_type,
         'search_keyword': search_keyword,
         'items': items,
     })
+    res['detected_preset'] = detected_preset
+    return res

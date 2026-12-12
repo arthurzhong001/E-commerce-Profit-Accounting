@@ -7,6 +7,126 @@ const supportedHosts = new Set([
 ]);
 let busy = false;
 
+const SHOPEE_GUARD_STORAGE_KEY = 'shopeeGuardState';
+const SHOPEE_HARD_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+const SHOPEE_LOGIN_COOLDOWN_MS = 30 * 60 * 1000;
+const SHOPEE_DAILY_SOFT_LIMIT = 18;
+const SHOPEE_MIN_INTERVAL_MS = 20 * 1000;
+const SHOPEE_HARD_BLOCK_REASONS = new Set([
+  'verification_required',
+  'platform_access_unavailable',
+  'rate_limited',
+]);
+const SHOPEE_HOST_RE = /(?:^|\.)shopee\.(?:com\.my|sg|ph|co\.th|vn)$/i;
+const SHOPEE_REASON_LABELS = {
+  verification_required: '平台要求验证',
+  platform_access_unavailable: '平台访问不可用',
+  rate_limited: '平台限流',
+  login_required: '平台要求登录',
+};
+
+function isShopeeUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === 'https:' && SHOPEE_HOST_RE.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function formatShopeeGuardStatus(state, now = Date.now()) {
+  const locked = Boolean(state.lockedUntil && state.lockedUntil > now);
+  const remainingMinutes = locked ? Math.max(1, Math.ceil((state.lockedUntil - now) / 60000)) : 0;
+  return {
+    day: state.day,
+    count: state.count,
+    dailyLimit: SHOPEE_DAILY_SOFT_LIMIT,
+    locked,
+    lockedUntil: locked ? state.lockedUntil : 0,
+    remainingMinutes,
+    lastReason: locked ? (state.lastReason || null) : null,
+  };
+}
+
+async function getShopeeGuardState(now = Date.now()) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  const stored = (await chrome.storage.local.get(SHOPEE_GUARD_STORAGE_KEY))?.[SHOPEE_GUARD_STORAGE_KEY] || {};
+  const rawLockedUntil = Number(stored.lockedUntil);
+  const hasActiveLock = Number.isFinite(rawLockedUntil) && rawLockedUntil > now;
+  const lockedUntil = hasActiveLock ? rawLockedUntil : 0;
+  const lastReason = hasActiveLock && typeof stored.lastReason === 'string' && stored.lastReason
+    ? stored.lastReason : null;
+  if (stored.day !== today) {
+    return {day: today, count: 0, lastAt: 0, lockedUntil, lastReason};
+  }
+  const count = Number.isInteger(stored.count) && stored.count >= 0 ? stored.count : 0;
+  const rawLastAt = Number(stored.lastAt);
+  const lastAt = Number.isFinite(rawLastAt) && rawLastAt > 0 ? rawLastAt : 0;
+  return {day: today, count, lastAt, lockedUntil, lastReason};
+}
+
+async function getShopeeGuardStatus(now = Date.now()) {
+  return formatShopeeGuardStatus(await getShopeeGuardState(now), now);
+}
+
+async function checkShopeeGuard(rawUrl, now = Date.now()) {
+  if (!isShopeeUrl(rawUrl)) return {ok: true, bypassed: true, guard: null};
+  const state = await getShopeeGuardState(now);
+  const guard = formatShopeeGuardStatus(state, now);
+  if (guard.locked) {
+    const reasonText = SHOPEE_REASON_LABELS[guard.lastReason] || guard.lastReason || '风险限制';
+    return {
+      ok: false,
+      code: 'shopee_cooldown_active',
+      error: `已触发 Shopee 风控熔断（${reasonText}），请立即停止刷新与访问，剩余冷却约 ${guard.remainingMinutes} 分钟。`,
+      guard,
+    };
+  }
+  if (state.lastAt > 0 && now >= state.lastAt && (now - state.lastAt) < SHOPEE_MIN_INTERVAL_MS) {
+    const waitSec = Math.max(1, Math.ceil((SHOPEE_MIN_INTERVAL_MS - (now - state.lastAt)) / 1000));
+    return {
+      ok: false,
+      code: 'shopee_too_fast',
+      error: `操作过快，为保护账号请等待 ${waitSec} 秒后再抓取下一个 Shopee 页面。`,
+      guard,
+    };
+  }
+  if (state.count >= SHOPEE_DAILY_SOFT_LIMIT) {
+    return {
+      ok: false,
+      code: 'shopee_daily_limit_reached',
+      error: `今日已抓取 ${state.count}/${SHOPEE_DAILY_SOFT_LIMIT} 个 Shopee 页面，已达安全阈值，建议改用 CSV 导入或次日继续。`,
+      guard,
+    };
+  }
+  return {ok: true, guard};
+}
+
+async function recordShopeeGuardEvent(rawUrl, outcome = 'ok', now = Date.now()) {
+  if (!isShopeeUrl(rawUrl)) return null;
+  const state = await getShopeeGuardState(now);
+  state.lastAt = now;
+  if (SHOPEE_HARD_BLOCK_REASONS.has(outcome)) {
+    state.lockedUntil = Math.max(state.lockedUntil || 0, now + SHOPEE_HARD_COOLDOWN_MS);
+    state.lastReason = outcome;
+  } else if (outcome === 'login_required') {
+    state.lockedUntil = Math.max(state.lockedUntil || 0, now + SHOPEE_LOGIN_COOLDOWN_MS);
+    state.lastReason = 'login_required';
+  } else {
+    state.count += 1;
+  }
+  await chrome.storage.local.set({[SHOPEE_GUARD_STORAGE_KEY]: state});
+  return formatShopeeGuardStatus(state, now);
+}
+
+async function resetShopeeGuard(now = Date.now()) {
+  const state = await getShopeeGuardState(now);
+  state.lockedUntil = 0;
+  state.lastReason = null;
+  await chrome.storage.local.set({[SHOPEE_GUARD_STORAGE_KEY]: state});
+  return formatShopeeGuardStatus(state, now);
+}
+
 function validPairing(pairing) {
   if (pairing?.schema_version !== 'study-pairing-v1' || typeof pairing.token !== 'string' ||
       pairing.token.length < 16 || pairing.token.length > 128) return false;
@@ -67,6 +187,22 @@ async function captureDiscovery(tabId, mode) {
   if (mode === 'reviews' && !discoveryShopeePdpRe.test(tab.url)) {
     throw Error('请先打开具体 Shopee MY/SG 商品详情页再抓取 1–3 星差评。');
   }
+  const preGuard = await checkShopeeGuard(tab.url);
+  if (!preGuard.ok) throw Error(preGuard.error);
+  if (isShopeeUrl(tab.url) && typeof collectPage === 'function') {
+    const [probe] = await chrome.scripting.executeScript({
+      target: {tabId}, func: collectPage, args: [null, null],
+    });
+    const blockReason = probe?.result?.reason;
+    if (blockReason) {
+      const guard = await recordShopeeGuardEvent(tab.url, blockReason);
+      const reasonText = SHOPEE_REASON_LABELS[blockReason] || blockReason;
+      if (guard?.locked) {
+        throw Error(`已触发 Shopee 风控熔断（${reasonText}），请立即停止刷新与访问，剩余冷却约 ${guard.remainingMinutes} 分钟。`);
+      }
+      throw Error(`Shopee 页面访问受限（${reasonText}），已终止本次抓取。`);
+    }
+  }
   await chrome.scripting.executeScript({target: {tabId}, files: ['content_discovery.js']});
   const [res] = await chrome.scripting.executeScript({
     target: {tabId},
@@ -82,7 +218,8 @@ async function captureDiscovery(tabId, mode) {
   if (res?.error) throw Error(res.error.message || String(res.error));
   if (!res?.result) throw Error('未能从当前页面提取到发现数据。');
   if (res.result.error) throw Error(res.result.error);
-  return res.result;
+  const guard = await recordShopeeGuardEvent(tab.url, 'ok');
+  return guard ? {...res.result, guard} : res.result;
 }
 
 async function readQuote(tabId, documentId, task, url) {
@@ -135,6 +272,8 @@ async function readWorkbenchQuote(tabId, expectedUrl) {
 async function captureTab(tabId, quoteMode = false) {
   const tab = await chrome.tabs.get(tabId);
   if (!tab.active || !permitted(tab.url)) throw Error('请先打开要补采的当前平台商品页或搜索页。');
+  const preGuard = await checkShopeeGuard(tab.url);
+  if (!preGuard.ok) throw Error(preGuard.error);
   const [probe] = await chrome.scripting.executeScript({
     target: {tabId}, func: collectPage, args: [null, null],
   });
@@ -143,8 +282,13 @@ async function captureTab(tabId, quoteMode = false) {
   }
   const {url, reason} = probe.result;
   if (reason) {
+    const guard = await recordShopeeGuardEvent(url, reason);
     const state = await api('/access-block', {url, reason});
-    return {state: state.status || state, message: '已记录平台访问受限。请通过平台处理，接力不会自动重试。'};
+    const reasonText = SHOPEE_REASON_LABELS[reason] || reason;
+    const message = guard?.locked
+      ? `已触发 Shopee 风控熔断（${reasonText}），请立即停止刷新与访问，剩余冷却约 ${guard.remainingMinutes} 分钟。`
+      : '已记录平台访问受限。请通过平台处理，接力不会自动重试。';
+    return {state: state.status || state, message, ...(guard ? {guard} : {})};
   }
 
   let quoteProbe;
@@ -184,7 +328,10 @@ async function captureTab(tabId, quoteMode = false) {
 
   const claim = await api('/claim', quoteMode ? {url, kind: 'quote', quote_probe: quoteProbe} : {url});
   const task = claim.task;
-  if (!task) return {state: claim.status, message: claim.reason || '当前页面没有可采任务。'};
+  if (!task) {
+    const guard = await recordShopeeGuardEvent(url, 'ok');
+    return {state: claim.status, message: claim.reason || '当前页面没有可采任务。', ...(guard ? {guard} : {})};
+  }
   const attempt = {task_id: task.id, attempt: task.attempts};
   try {
     const current = await chrome.tabs.get(tabId);
@@ -220,9 +367,10 @@ async function captureTab(tabId, quoteMode = false) {
     }
     if (JSON.stringify(capture).length > 3_000_000) throw Error('页面商品数据超过单次采集大小限制。');
     const state = await api('/result', {...attempt, capture});
+    const guard = await recordShopeeGuardEvent(url, capture?.status || 'ok');
     const message = state.task_status === 'done' ? (quoteMode ? '订单报价已保存，详见批次报告。' : '本页已保存。') :
       state.task_reason || state.task_status || capture.status;
-    return {state, message};
+    return {state, message, ...(guard ? {guard} : {})};
   } catch (error) {
     try { await api('/release', attempt); }
     catch { throw Error(error.message + ' 本机暂未确认释放任务，请查看接力状态。'); }
@@ -233,10 +381,14 @@ async function captureTab(tabId, quoteMode = false) {
 chrome.runtime.onMessage.addListener((request, sender, respond) => {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')) return false;
   (async () => {
+    if (request.action === 'shopee-guard-status') return {guard: await getShopeeGuardStatus()};
     if (request.action === 'status') return {state: await api('/status')};
     if (busy) throw Error('当前操作尚未完成。');
     busy = true;
     try {
+      if (request.action === 'shopee-guard-reset') {
+        return {guard: await resetShopeeGuard(), message: '已手动解除 Shopee 冷却锁。'};
+      }
       if (request.action === 'pair') {
         if (!validPairing(request.pairing)) throw Error('连接文件格式不符。');
         const {schema_version, endpoint, token} = request.pairing;

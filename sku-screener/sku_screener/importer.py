@@ -16,9 +16,14 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .db import upsert_market_listing, upsert_sku, upsert_supplier_quote
+from .paths import PROJECT_ROOT
 from .rates import PRICE_CONFIDENCE_VALUES
 
 MARKET_CURRENCIES = {'SG': 'SGD', 'MY': 'MYR', 'PH': 'PHP', 'TH': 'THB', 'VN': 'VND'}
+CURRENCY_TO_MARKET = {cur: mkt for mkt, cur in MARKET_CURRENCIES.items()}
+CSV_PRESETS_PATH = PROJECT_ROOT / 'configs' / 'csv_vendor_presets.json'
+VALID_CSV_PRESETS = ('auto', 'zhixia', 'dianba', 'xiapu', 'shopee_seller', 'kalodata', 'fastmoss')
+_CSV_PRESETS_CACHE: dict[str, dict[str, Any]] | None = None
 
 PLATFORM_ALIASES = {
     'shopee': 'shopee',
@@ -39,24 +44,40 @@ MARKET_ALIASES = {
 }
 
 COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
-    'slug': ('id', 'candidate_id', 'sku_id', 'slug', 'product_id', 'item_id', '商品id', '候选编号'),
-    'title': ('name', 'name_zh', 'title', 'product name', 'product title', '商品名', '商品名称', '商品标题', '名称'),
+    'slug': (
+        'id', 'candidate_id', 'sku_id', 'slug', 'product_id', 'item_id', 'item id', 'itemid',
+        '商品id', '产品id', '商品编号', '产品编号', '候选编号',
+    ),
+    'title': (
+        'name', 'name_zh', 'title', 'product name', 'product title', 'item name', 'listing title',
+        '商品名', '商品名称', '商品标题', '产品标题', '产品名称', '名称',
+    ),
     'name_en': ('name_en', 'english_title', '英文名', '英文标题'),
-    'category': ('category', '类目', '分类'),
-    'market': ('market', 'market code', 'region', 'region code', 'country', '国家', '国家/地区', '站点', '国家站点代码'),
+    'category': ('category', '三级类目', '一级类目', '类目', '商品分类', '分类'),
+    'market': (
+        'market', 'market code', 'site', 'marketplace', 'region', 'region code', 'country',
+        '国家', '国家/地区', '国家站点', '所属站点', '站点', '国家站点代码',
+    ),
     'platform': ('platform', 'channel', '平台', '渠道'),
     'price_local': (
-        'retail_price_local', 'price', 'product price', 'display_price', 'avg. unit price',
-        'unit price', 'real price', '售价', '展示价', '商品价格', '商品售价', '成交均价',
+        'retail_price_local', '当地售价', '折后价', '折扣价', '现价', '促销价', '最低价',
+        'selling price', 'local price', 'real price', 'product price', 'display_price',
+        'avg. unit price', 'unit price', 'price', '售价', '展示价', '商品价格', '商品售价',
+        '成交均价', '价格', 'original price', '原价',
     ),
     'price_confidence': ('price_confidence', '价格置信度'),
-    'currency': ('currency', '币种'),
+    'currency': ('currency', '币种', '货币'),
     'monthly_sales': (
-        'monthly_sales', '30-day sales', 'sales (30 days)', 'sold/month', 'units sold',
-        'units sold (last 30 days)', 'items sold', 'sales volume', 'sales', 'sold',
-        '月销量', '近30天销量', '30天销量', '销量', '成交件数',
+        'monthly_sales', 'monthly sales', 'monthly sold', 'sold (30d)', '30-day sales',
+        'sales (30 days)', 'sold/month', 'units sold (last 30 days)',
+        '近30天销量', '30天销量', '月销量', '近30日销量', '30日销量', '近30天出单量', '月售', '30天出单',
+        'units sold', 'items sold', 'sales volume', 'sales', 'sold', '销量', '成交件数',
     ),
-    'sales_period': ('period', 'sales_period', 'date range', '统计周期', '统计窗'),
+    'cumulative_sales': (
+        '总销量', '累计销量', '历史销量', '历史总销量',
+        'historical sold', 'total sold', 'cumulative sales', 'total_sold', 'historical_sold',
+    ),
+    'sales_period': ('period', 'sales_period', 'date range', '统计周期', '时间范围', '周期', '统计窗'),
     'observed_at': (
         'observed_at', 'observed date', 'observe_date', 'observation_date', 'date',
         'captured_at', 'scraped_at', 'snapshot_date',
@@ -77,10 +98,13 @@ COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
         'cutoff_date', '销量截止日', '销量截止日期', '销量统计截止日', '统计截止日',
         '统计截止日期', '月销截止日',
     ),
-    'url': ('retail_url', 'product_url', 'product url', 'product link', 'tiktok link', 'url', '商品链接', '详情链接', '链接'),
-    'image_url': ('image_url', 'image', 'img', 'thumbnail', '主图', '图片', '商品图片'),
-    'shop_name': ('shop_name', 'shop', 'seller', 'store', '店铺', '店铺名'),
-    'rating': ('rating', 'score', '评分'),
+    'url': (
+        'retail_url', 'product_url', 'product url', 'item url', 'listing url', 'product link',
+        'tiktok link', 'url', 'shopee链接', '商品链接', '产品链接', '详情页链接', '详情链接', '链接',
+    ),
+    'image_url': ('image_url', 'image url', 'image', 'img', 'thumbnail', '主图', '商品主图', '商品图片', '图片链接', '图片'),
+    'shop_name': ('shop_name', 'shop name', 'shop', 'seller', 'store', '小店名称', '店铺名称', '店铺名', '卖家名称', '店铺'),
+    'rating': ('rating', 'item rating', 'score', '商品评分', '评分', '星级'),
     'weight_g': ('weight_g', 'weight', '克重', '重量', '单件克重'),
     'dimensions_cm': ('dimensions_cm', 'dimensions', '尺寸'),
     'pieces_per_selling_unit': ('pieces_per_selling_unit', '每套件数'),
@@ -97,8 +121,9 @@ COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 EXPLICIT_MONTHLY_HEADERS = {
-    'monthly_sales', '30-day sales', 'sales (30 days)', 'sold/month',
-    'units sold (last 30 days)', '月销量', '近30天销量', '30天销量',
+    'monthly_sales', 'monthly sales', 'monthly sold', 'sold (30d)', '30-day sales',
+    'sales (30 days)', 'sold/month', 'units sold (last 30 days)',
+    '月销量', '近30天销量', '30天销量', '近30日销量', '30日销量', '近30天出单量', '月售', '30天出单',
 }
 NON_MONTHLY_PERIOD_RE = re.compile(
     r'(?i)\b(?:total|all|all[-_\s]?time|cumulative|historical|lifetime|ever|7d|7\s*days?|14d|90d|180d|365d|year|annual|weekly|daily)\b|累计|历史|总销|总计|近7天|7天|90天|年销'
@@ -528,14 +553,158 @@ def _import_discovery_json(
     return sku_ids, listings_n, 0, skipped
 
 
-def _map_headers(headers: list[str]) -> dict[str, str]:
-    normalized = {h.strip().casefold(): h for h in headers if h and h.strip()}
+_HEADER_PARENS_RE = re.compile(r'[\(\（\[【]\s*[^\)\）\]】]+?\s*[\)\）\]】]')
+_PRICE_RANGE_SPLIT_RE = re.compile(r'\s*(?:[-–—~～至]|(?<=\d)\s+to\s+(?=\D*\d))\s*', re.I)
+_PRICE_CURRENCY_STRIP_RE = re.compile(r'(?i)(?:MYR|SGD|PHP|THB|VND|USD|CNY|RMB|SG\$|S\$|RM|[₱฿₫¥￥$])')
+_CURRENCY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r'(?i)\bMYR\b|(?:^|[^A-Za-z])RM(?=\s*[\d\)\）\]】]|$)'), 'MYR'),
+    (re.compile(r'(?i)\bSGD\b|SG\$|S\$'), 'SGD'),
+    (re.compile(r'(?i)\bPHP\b|₱'), 'PHP'),
+    (re.compile(r'(?i)\bTHB\b|฿'), 'THB'),
+    (re.compile(r'(?i)\bVND\b|₫'), 'VND'),
+)
+
+
+def load_csv_vendor_presets() -> dict[str, dict[str, Any]]:
+    global _CSV_PRESETS_CACHE
+    if _CSV_PRESETS_CACHE is None:
+        if CSV_PRESETS_PATH.is_file():
+            raw = json.loads(CSV_PRESETS_PATH.read_text(encoding='utf-8'))
+            _CSV_PRESETS_CACHE = dict(raw.get('presets') or {})
+        else:
+            _CSV_PRESETS_CACHE = {}
+    return _CSV_PRESETS_CACHE
+
+
+def _normalize_header(h: str) -> str:
+    return ' '.join(str(h or '').lstrip('\ufeff').strip().split()).casefold()
+
+
+def _strip_header_unit(h: str) -> str:
+    norm = _normalize_header(h)
+    return ' '.join(_HEADER_PARENS_RE.sub('', norm).split()).strip()
+
+
+def extract_currency_from_text(text: Any) -> str | None:
+    s = str(text or '').strip()
+    if not s:
+        return None
+    for pat, cur in _CURRENCY_PATTERNS:
+        if pat.search(s):
+            return cur
+    return None
+
+
+def parse_price_local(raw: Any) -> tuple[Decimal | None, str | None]:
+    """Parse single or range local price ('RM29.90 - RM45.00', 'S$15.80') into conservative lower-bound Decimal + currency."""
+    if raw is None or isinstance(raw, bool):
+        return None, None
+    s = str(raw).strip()
+    if not s:
+        return None, None
+    cur = extract_currency_from_text(s)
+    if s.startswith('-'):
+        return None, cur
+    vals: list[Decimal] = []
+    for seg in _PRICE_RANGE_SPLIT_RE.split(s):
+        cleaned = _PRICE_CURRENCY_STRIP_RE.sub('', seg).strip().replace(',', '')
+        m = re.match(r'^(\d+(?:\.\d+)?)', cleaned)
+        if not m:
+            continue
+        try:
+            dec = Decimal(m.group(1))
+        except Exception:
+            continue
+        if dec.is_finite() and dec > 0:
+            vals.append(dec)
+    return (min(vals) if vals else None), cur
+
+
+def detect_csv_preset(headers: list[str], preset: str = 'auto') -> str:
+    presets = load_csv_vendor_presets()
+    req = str(preset or 'auto').strip().lower()
+    if req != 'auto':
+        if req not in presets:
+            raise ValueError(f'不支持的 CSV 预设：{preset}（可选：{", ".join(VALID_CSV_PRESETS)}）')
+        return req
+    tokens: set[str] = set()
+    for h in headers:
+        if not h or not str(h).strip():
+            continue
+        norm = _normalize_header(h)
+        tokens.add(norm)
+        stripped = _strip_header_unit(norm)
+        if stripped:
+            tokens.add(stripped)
+    best_name = 'generic'
+    best_hits = 0
+    for name, cfg in presets.items():
+        detect_set = {_normalize_header(x) for x in (cfg.get('detect_headers') or []) if x}
+        hits = len(tokens & detect_set)
+        if hits >= 2 and hits > best_hits:
+            best_hits = hits
+            best_name = name
+    return best_name
+
+
+def resolve_csv_headers(
+    headers: list[str],
+    *,
+    preset: str = 'auto',
+    base_aliases: dict[str, tuple[str, ...] | list[str]] | None = None,
+    extra_aliases: dict[str, tuple[str, ...] | list[str]] | None = None,
+) -> tuple[dict[str, str], str]:
+    detected = detect_csv_preset(headers, preset=preset)
+    presets = load_csv_vendor_presets()
+    preset_aliases = (presets.get(detected) or {}).get('aliases') or {}
+    exact_map: dict[str, str] = {}
+    stripped_map: dict[str, str] = {}
+    for h in headers:
+        if not h or not str(h).strip():
+            continue
+        norm = _normalize_header(h)
+        exact_map.setdefault(norm, h)
+        stripped = _strip_header_unit(norm)
+        if stripped:
+            stripped_map.setdefault(stripped, h)
+    base = base_aliases if base_aliases is not None else COLUMN_ALIASES
+    extra = extra_aliases or {}
+    fields = list(dict.fromkeys([*preset_aliases.keys(), *base.keys(), *extra.keys()]))
     mapped: dict[str, str] = {}
-    for field, aliases in COLUMN_ALIASES.items():
-        for alias in aliases:
-            if alias.casefold() in normalized:
-                mapped[field] = normalized[alias.casefold()]
+    for field in fields:
+        ordered = [*(preset_aliases.get(field) or ()), *(base.get(field) or ()), *(extra.get(field) or ())]
+        seen: set[str] = set()
+        for alias in ordered:
+            an = _normalize_header(alias)
+            if not an or an in seen:
+                continue
+            seen.add(an)
+            if an in exact_map:
+                mapped[field] = exact_map[an]
                 break
+            if an in stripped_map:
+                mapped[field] = stripped_map[an]
+                break
+    return mapped, detected
+
+
+def _infer_market_from_url(url: str | None) -> str | None:
+    if not url:
+        return None
+    low = str(url).lower()
+    for host, mkt in (
+        ('shopee.com.my', 'MY'), ('shopee.sg', 'SG'), ('shopee.ph', 'PH'),
+        ('shopee.co.th', 'TH'), ('shopee.vn', 'VN'),
+        ('shop-my.tiktok.com', 'MY'), ('shop-sg.tiktok.com', 'SG'),
+        ('shop-ph.tiktok.com', 'PH'), ('shop-th.tiktok.com', 'TH'), ('shop-vn.tiktok.com', 'VN'),
+    ):
+        if host in low:
+            return mkt
+    return None
+
+
+def _map_headers(headers: list[str], preset: str = 'auto') -> dict[str, str]:
+    mapped, _ = resolve_csv_headers(headers, preset=preset)
     return mapped
 
 
@@ -545,15 +714,20 @@ def _import_delimited(
     default_market: str | None,
     default_platform: str | None,
     source_label: str,
-) -> tuple[set[int], int, int, int]:
+    preset: str = 'auto',
+) -> tuple[set[int], int, int, int, str]:
     text = _decode_text(path.read_bytes())
-    delimiter = '\t' if path.suffix.lower() == '.tsv' else ','
+    first_line = text.splitlines()[0] if text.splitlines() else ''
+    delimiter = '\t' if path.suffix.lower() == '.tsv' or '\t' in first_line else ','
     reader = csv.DictReader(io.StringIO(text, newline=''), delimiter=delimiter)
     if not reader.fieldnames:
         raise ValueError(f'空 CSV/TSV 文件：{path}')
-    col = _map_headers(list(reader.fieldnames))
+    col, detected_preset = resolve_csv_headers(list(reader.fieldnames), preset=preset)
     if not ({'title', 'url', 'slug'} & set(col)):
         raise ValueError(f'无法识别表头，至少需要商品名/链接/ID 列；当前表头：{reader.fieldnames}')
+    preset_cfg = load_csv_vendor_presets().get(detected_preset) or {}
+    preset_platform = preset_cfg.get('default_platform')
+    price_header_cur = extract_currency_from_text(col.get('price_local') or '')
 
     sku_ids: set[int] = set()
     listings_n = 0
@@ -576,7 +750,15 @@ def _import_delimited(
         if _is_indonesia_listing(market, url):
             skipped += 1
             continue
-        platform = _norm_platform(val('platform'), url, default_platform)
+        raw_price_local = val('price_local')
+        parsed_price_dec, price_symbol_cur = parse_price_local(raw_price_local)
+        row_cur = (val('currency') or '').strip().upper() or price_symbol_cur or price_header_cur or None
+        if not market:
+            market = _infer_market_from_url(url) or (CURRENCY_TO_MARKET.get(row_cur) if row_cur else None)
+            if _is_indonesia_listing(market, url):
+                skipped += 1
+                continue
+        platform = _norm_platform(val('platform'), url, default_platform or preset_platform)
         slug = _make_slug(raw_slug, f'{platform or ""}:{market or ""}:{url or title or idx}')
 
         sku_data: dict[str, Any] = {
@@ -621,27 +803,41 @@ def _import_delimited(
             })
             quotes_n += 1
 
-        price_local = val('price_local')
-        sales_raw = val('monthly_sales')
-        sales_header = (col.get('monthly_sales') or '').strip().casefold()
+        monthly_raw = val('monthly_sales')
+        cum_raw = val('cumulative_sales')
+        sales_header_norm = _normalize_header(col.get('monthly_sales') or '')
         sales_period = val('sales_period') or None
-        is_monthly_col = sales_header in EXPLICIT_MONTHLY_HEADERS
-        if is_non_monthly_period(sales_period):
-            monthly_val = None
-        elif is_monthly_col or is_explicit_monthly_period(sales_period):
-            monthly_val = parse_sales_count(sales_raw)
+        is_monthly_col = bool(
+            sales_header_norm
+            and (
+                sales_header_norm in EXPLICIT_MONTHLY_HEADERS
+                or _strip_header_unit(sales_header_norm) in EXPLICIT_MONTHLY_HEADERS
+            )
+        )
+        if monthly_raw:
+            if is_non_monthly_period(sales_period):
+                monthly_val = None
+            elif is_monthly_col or is_explicit_monthly_period(sales_period):
+                monthly_val = parse_sales_count(monthly_raw)
+            else:
+                monthly_val = None
+            sales_raw = monthly_raw
         else:
             monthly_val = None
+            sales_raw = cum_raw
+            if cum_raw and not sales_period:
+                sales_period = 'cumulative'
 
         raw_conf = val('price_confidence') or 'unverified_listing'
         conf = raw_conf if raw_conf in PRICE_CONFIDENCE_VALUES else 'unverified_listing'
-        row_cur = (val('currency') or '').strip().upper() or None
-        effective_price = None if conf == 'simulated_target' else (price_local or None)
+        effective_price = None if conf == 'simulated_target' else (
+            format(parsed_price_dec, 'f') if parsed_price_dec is not None else None
+        )
         if row_cur and market and MARKET_CURRENCIES.get(market) and row_cur != MARKET_CURRENCIES[market]:
             effective_price = None
             row_cur = None
 
-        if market and platform and (price_local or sales_raw or url):
+        if market and platform and (effective_price or raw_price_local or sales_raw or url):
             row_obs = _parse_obs_date_text(val('observed_at'))
             price_obs = _first_parsed_date(val('price_observed_at'), row_obs)
             sales_obs = _first_parsed_date(val('sales_observed_at'), row_obs)
@@ -670,7 +866,7 @@ def _import_delimited(
             }, default_evidence_dates=False)
             listings_n += 1
 
-    return sku_ids, listings_n, quotes_n, skipped
+    return sku_ids, listings_n, quotes_n, skipped, detected_preset
 
 
 def import_file(
@@ -681,6 +877,7 @@ def import_file(
     default_platform: str | None = None,
     source_label: str | None = None,
     rescore: bool = True,
+    preset: str = 'auto',
 ) -> dict[str, Any]:
     """Auto-detect file format, idempotently upsert into SQLite, and optionally rescore."""
     file_path = Path(path).resolve()
@@ -688,6 +885,7 @@ def import_file(
         raise FileNotFoundError(f'文件不存在：{file_path}')
 
     suffix = file_path.suffix.lower()
+    detected_preset: str | None = None
     if suffix == '.json':
         doc = json.loads(_decode_text(file_path.read_bytes()))
         if doc.get('schema_version') == 'quick-screen-v1' and isinstance(doc.get('candidates'), list):
@@ -702,8 +900,8 @@ def import_file(
             raise ValueError('仅支持 quick-screen-v1 JSON 或包含 rows 的导入快照 JSON')
     elif suffix in ('.csv', '.tsv'):
         fmt = suffix.lstrip('.')
-        sku_ids, listings_n, quotes_n, skipped = _import_delimited(
-            conn, file_path, default_market, default_platform, source_label or 'csv_import'
+        sku_ids, listings_n, quotes_n, skipped, detected_preset = _import_delimited(
+            conn, file_path, default_market, default_platform, source_label or 'csv_import', preset=preset
         )
     else:
         raise ValueError(f'不支持的文件格式：{suffix}（仅支持 .json / .csv / .tsv）')
@@ -713,7 +911,7 @@ def import_file(
         for sid in sorted(sku_ids):
             score_sku(conn, sid)
 
-    return {
+    result: dict[str, Any] = {
         'file': str(file_path),
         'format': fmt,
         'imported_skus': len(sku_ids),
@@ -723,3 +921,6 @@ def import_file(
         'skipped': skipped,
         'rescored': rescore,
     }
+    if detected_preset is not None:
+        result['detected_preset'] = detected_preset
+    return result

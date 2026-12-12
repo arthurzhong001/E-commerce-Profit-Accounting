@@ -3,6 +3,7 @@ const captureButton = document.getElementById('capture');
 const captureQuoteButton = document.getElementById('capture-quote');
 const refreshButton = document.getElementById('refresh');
 const statusBox = document.getElementById('status');
+const shopeeGuardBanner = document.getElementById('shopee-guard-banner');
 
 const labels = {
   platform_paused: '该平台已暂停。确认平台恢复后，从项目命令行解除暂停。',
@@ -27,6 +28,9 @@ const labels = {
   login_required: '平台要求登录',
   platform_access_unavailable: '平台访问不可用',
   rate_limited: '平台限流',
+  shopee_cooldown_active: '已触发 Shopee 风控熔断，请等待冷却结束后再操作。',
+  shopee_too_fast: 'Shopee 抓取间隔过短，请稍等片刻再抓取下一页。',
+  shopee_daily_limit_reached: '今日 Shopee 抓取次数已达安全上限，建议改用 CSV 导入或次日继续。',
 };
 
 function render(result) {
@@ -52,16 +56,86 @@ function render(result) {
   statusBox.textContent = lines.join('\n');
 }
 
+function renderShopeeGuard(guard) {
+  if (!shopeeGuardBanner) return;
+  shopeeGuardBanner.replaceChildren();
+  if (!guard) {
+    shopeeGuardBanner.textContent = '';
+    return;
+  }
+  const textNode = document.createElement('div');
+  if (guard.locked) {
+    const reasonText = labels[guard.lastReason] || guard.lastReason || '风险限制';
+    shopeeGuardBanner.style.background = '#fdecec';
+    shopeeGuardBanner.style.color = '#8a2522';
+    shopeeGuardBanner.style.borderColor = '#e5a4a2';
+    textNode.textContent = `Shopee 安全护栏：已熔断（${reasonText}）· 剩余约 ${guard.remainingMinutes} 分钟 · 今日 ${guard.count}/${guard.dailyLimit} 次`;
+    shopeeGuardBanner.append(textNode);
+    const unlockBtn = document.createElement('button');
+    unlockBtn.type = 'button';
+    unlockBtn.textContent = '确认恢复并解锁';
+    unlockBtn.style.cssText = 'margin:6px 0 0;padding:4px 8px;font-size:12px;background:#8a2522;color:#fff;border:0;border-radius:4px;cursor:pointer';
+    unlockBtn.addEventListener('click', async () => {
+      if (!window.confirm('确认 Shopee 账号验证已解除且页面访问已恢复正常？解锁后请放慢手动浏览频率。')) return;
+      unlockBtn.disabled = true;
+      try {
+        const res = await chrome.runtime.sendMessage({action: 'shopee-guard-reset'});
+        if (res?.error) {
+          statusBox.textContent = res.error;
+        } else {
+          if (res?.message) statusBox.textContent = res.message;
+          if (res?.guard) renderShopeeGuard(res.guard);
+          else await refreshShopeeGuard();
+        }
+      } catch (err) {
+        statusBox.textContent = err?.message || String(err);
+      } finally {
+        unlockBtn.disabled = false;
+      }
+    });
+    shopeeGuardBanner.append(unlockBtn);
+    return;
+  }
+  if (guard.count >= guard.dailyLimit) {
+    shopeeGuardBanner.style.background = '#fff6e0';
+    shopeeGuardBanner.style.color = '#7a4f01';
+    shopeeGuardBanner.style.borderColor = '#e6c26e';
+    textNode.textContent = `Shopee 安全护栏：今日已抓取 ${guard.count}/${guard.dailyLimit} 次（已达安全上限），建议改用 CSV 导入或次日继续。`;
+    shopeeGuardBanner.append(textNode);
+    return;
+  }
+  shopeeGuardBanner.style.background = '#edf4ef';
+  shopeeGuardBanner.style.color = '#17392f';
+  shopeeGuardBanner.style.borderColor = '#b8ccc1';
+  textNode.textContent = `Shopee 安全护栏：正常 · 今日已抓取 ${guard.count}/${guard.dailyLimit} 次`;
+  shopeeGuardBanner.append(textNode);
+}
+
+async function refreshShopeeGuard() {
+  if (!shopeeGuardBanner) return;
+  try {
+    const res = await chrome.runtime.sendMessage({action: 'shopee-guard-status'});
+    if (res?.guard) renderShopeeGuard(res.guard);
+  } catch {
+    // Ignore transient service worker wakeup errors.
+  }
+}
+
 async function run(makeRequest) {
   const controls = [pairingInput, captureButton, captureQuoteButton, refreshButton];
   for (const control of controls) control.disabled = true;
   try {
     const request = await makeRequest();
-    if (request) render(await chrome.runtime.sendMessage(request));
+    if (request) {
+      const result = await chrome.runtime.sendMessage(request);
+      render(result);
+      if (result?.guard) renderShopeeGuard(result.guard);
+    }
   } catch (error) {
     render({error: error.message});
   } finally {
     for (const control of controls) control.disabled = false;
+    refreshShopeeGuard();
   }
 }
 
@@ -87,6 +161,7 @@ captureQuoteButton.addEventListener('click', () => captureCurrent('capture-quote
 
 refreshButton.addEventListener('click', () => run(() => ({action: 'status'})));
 run(() => ({action: 'status'}));
+refreshShopeeGuard();
 
 function initWorkbenchPopup() {
   const byId = (name) => document.getElementById(`workbench-${name}`);
@@ -453,6 +528,7 @@ function initDiscoveryPopup() {
       listBtn.disabled = false;
       reviewBtn.disabled = false;
       categoryEl.disabled = false;
+      refreshShopeeGuard();
     }
   }
 

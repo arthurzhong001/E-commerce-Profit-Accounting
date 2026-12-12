@@ -19,7 +19,7 @@ from .db import (
     list_skus,
     update_settings,
 )
-from .importer import import_file
+from .importer import VALID_CSV_PRESETS, import_file
 from .reverse_lookup import DEFAULT_REVERSE_LIMIT, ReverseLookupError, estimate_reverse_lookup, search_reverse_lookup
 from .scoring import rescore_all
 from .server import serve_workbench
@@ -99,6 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument('--market', help='默认站点 (SG/MY/PH/TH/VN)')
     p_imp.add_argument('--platform', help='默认平台 (shopee/tiktok)')
     p_imp.add_argument('--source', help='来源标识')
+    p_imp.add_argument('--preset', default='auto', choices=VALID_CSV_PRESETS, help='第三方 CSV/TSV 表头预设（默认 auto）')
     p_imp.add_argument('--no-rescore', action='store_true', help='仅导入，暂不重算')
 
     p_apify = sub.add_parser('apify-search', help='采集 Apify 海外商品并入库')
@@ -203,6 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dc.add_argument('--category', required=True, choices=['home_cleaning', 'pet_supplies'])
     p_dc.add_argument('--source', required=True, help='来源类型（如 shopee_my_list / shopee_sg_list / tiktok_my_video）')
     p_dc.add_argument('--keyword', default=None, help='可选统一搜索关键词标签')
+    p_dc.add_argument('--preset', default='auto', choices=VALID_CSV_PRESETS, help='第三方 CSV/TSV 表头预设（默认 auto）')
 
     p_dpk = sub.add_parser('discovery-purge-keyword', help='按关键词定向清理未晋升的污染/脏数据候选（自动保护已晋升记录）')
     p_dpk.add_argument('--keyword', required=True, help='待清理的 search_keyword')
@@ -265,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
                 default_platform=args.platform,
                 source_label=args.source,
                 rescore=not args.no_rescore,
+                preset=args.preset,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
@@ -435,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
             res = import_discovery_csv(
                 conn, args.file, category_bucket=args.category,
                 source_type=args.source, search_keyword=args.keyword,
+                preset=args.preset,
             )
             print(json.dumps(res, ensure_ascii=False, indent=2))
             return 0
