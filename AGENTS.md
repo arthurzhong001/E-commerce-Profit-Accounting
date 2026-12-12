@@ -2,10 +2,13 @@
 
 任何 AI Agent（Antigravity、Codex、Claude Code、Cursor、Gemini CLI、Windsurf 等）进入本仓库操作选品、利润核算、Apify 采集、货源反查或本地工作台前，请先阅读并遵循标准 Skill：
 
-- **主 Skill 选品全流程手册**：[.agents/skills/sea-sku-screener/SKILL.md](.agents/skills/sea-sku-screener/SKILL.md)
+- **上游机会发现 Skill（免费发现 / 差评微创新 / 每日简报）**：[.agents/skills/sea-product-discovery/SKILL.md](.agents/skills/sea-product-discovery/SKILL.md)
+- **下游核价拿样主 Skill（选品全流程 / 利润核算 / 6 项硬门禁）**：[.agents/skills/sea-sku-screener/SKILL.md](.agents/skills/sea-sku-screener/SKILL.md)
 - **核源核价与旺旺 SOP**：[.agents/skills/sea-sku-screener/references/sourcing-and-verify-sop.md](.agents/skills/sea-sku-screener/references/sourcing-and-verify-sop.md)
 - **实战排坑与调用速查**：[.agents/skills/sea-sku-screener/references/pitfalls-and-audit.md](.agents/skills/sea-sku-screener/references/pitfalls-and-audit.md)
 - **CLI / REST API / 测试速查**：[.agents/skills/sea-sku-screener/references/cli-and-api.md](.agents/skills/sea-sku-screener/references/cli-and-api.md)
+
+> **双 Skill 分工路由**：寻找新品线索、抓取美/日亚 Movers、第三方 CSV 导入、云端零主号风险列表初筛（`discovery-fetch-apify`，共享 7 天缓存且新耗额度前须 `--dry-run` 获用户确认）、人工慢速浏览时 `browser-helper` 被动读 1–3 星差评、100 分评审与微创新简报走 `sea-product-discovery`（**永久禁止 Chrome DevTools 自动刷个人 Shopee 主号**、零付费 LLM API、假设严格隔离于 `discovery_*` 表）；人工审批执行 `discovery-promote` 后，交由 `sea-sku-screener` 完成 1688 以图搜款、实测变体价与 6 项拿样硬门禁。
 
 ## 目录边界（文档 / 代码 / 数据三分离）
 

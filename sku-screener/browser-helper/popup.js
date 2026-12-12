@@ -379,3 +379,85 @@ function initWorkbenchPopup() {
 }
 
 initWorkbenchPopup();
+
+function initDiscoveryPopup() {
+  const categoryEl = document.getElementById('discovery-category');
+  const listBtn = document.getElementById('discovery-capture-list');
+  const reviewBtn = document.getElementById('discovery-capture-reviews');
+  const statusEl = document.getElementById('discovery-status');
+  if (!categoryEl || !listBtn || !reviewBtn || !statusEl) return;
+
+  const CATEGORY_STORAGE_KEY = 'skuDiscoveryCategory';
+  chrome.storage.local.get(CATEGORY_STORAGE_KEY).then(saved => {
+    const val = saved?.[CATEGORY_STORAGE_KEY];
+    if (val && Array.from(categoryEl.options).some(o => o.value === val)) {
+      categoryEl.value = val;
+    }
+  }).catch(() => {});
+  categoryEl.addEventListener('change', () => {
+    chrome.storage.local.set({[CATEGORY_STORAGE_KEY]: categoryEl.value}).catch(() => {});
+  });
+
+  function openPairingPanel() {
+    const wbPanel = document.getElementById('workbench-panel');
+    const pairSettings = document.getElementById('workbench-pairing-settings');
+    if (wbPanel) wbPanel.open = true;
+    if (pairSettings) pairSettings.open = true;
+  }
+
+  async function runDiscoveryCapture(mode) {
+    const selectedCategory = categoryEl.value;
+    listBtn.disabled = true;
+    reviewBtn.disabled = true;
+    categoryEl.disabled = true;
+    statusEl.className = 'status';
+    statusEl.textContent = mode === 'list' ? '正在抓取当前搜索列表…' : '正在抓取当前商品 1–3 星差评…';
+    try {
+      const stored = await chrome.storage.local.get(WorkbenchClient.storageKey);
+      const pairing = stored?.[WorkbenchClient.storageKey];
+      if (!pairing) {
+        openPairingPanel();
+        throw new Error('尚未配对本机工作台，请先在上方「推送到本机 SKU 工作台」中填写端口与 43 位配对码。');
+      }
+      const client = WorkbenchClient.createWorkbenchClient(pairing);
+      const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+      if (!tab?.id) throw new Error('未找到当前活动标签页。');
+      const captured = await chrome.runtime.sendMessage({action: 'discovery-capture', tabId: tab.id, mode});
+      if (!captured || captured.error) throw new Error(captured?.error || '页面抓取失败。');
+      if (mode === 'list' && (!Array.isArray(captured.items) || captured.items.length === 0)) {
+        throw new Error('当前页面未提取到商品卡片，请先向下滚动加载列表后再试。');
+      }
+      if (mode === 'reviews' && (!Array.isArray(captured.reviews) || captured.reviews.length === 0)) {
+        throw new Error('当前商品页未提取到 1–3 星差评，请先切换至 1–3 星筛选标签并滚动加载评价后再试。');
+      }
+      const payload = {
+        mode,
+        category_bucket: selectedCategory,
+        source_type: captured.source_type,
+        page_url: captured.page_url,
+        ...(mode === 'list' ? {items: captured.items} : {product: captured.product, reviews: captured.reviews || []}),
+      };
+      const res = await client.ingestDiscovery(payload);
+      if (mode === 'list') {
+        statusEl.textContent = `列表已入库：新增 ${res.inserted} 条，去重跳过 ${res.deduped} 条（status=new）。`;
+      } else {
+        statusEl.textContent = `差评已入库：新增差评 ${res.reviews_inserted} 条，去重 ${res.reviews_deduped} 条（候选新建 ${res.inserted}）。`;
+      }
+    } catch (err) {
+      if (err?.status === 401 || /401|未授权|配对/.test(err?.message || '')) {
+        openPairingPanel();
+      }
+      statusEl.className = 'status workbench-error';
+      statusEl.textContent = err?.message || String(err);
+    } finally {
+      listBtn.disabled = false;
+      reviewBtn.disabled = false;
+      categoryEl.disabled = false;
+    }
+  }
+
+  listBtn.addEventListener('click', () => runDiscoveryCapture('list'));
+  reviewBtn.addEventListener('click', () => runDiscoveryCapture('reviews'));
+}
+
+initDiscoveryPopup();

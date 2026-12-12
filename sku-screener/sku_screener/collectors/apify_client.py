@@ -721,3 +721,123 @@ def apify_search(
         'observations_imported': len(items),
         'skipped': skipped,
     }
+
+
+def apify_fetch_discovery_items(
+    conn: sqlite3.Connection,
+    *,
+    market: str,
+    platform: str,
+    keyword: str,
+    limit: int = 30,
+    refresh: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Fetch public Shopee/TikTok MY/SG items via Apify for upstream discovery only.
+
+    Shares 7-day cache and $4.50/month soft cap with apify_search, never touches
+    user browser cookies or downstream skus/market_listings tables.
+    """
+    market, platform = str(market).strip().upper(), str(platform).strip().lower()
+    if market not in ('MY', 'SG') or platform not in PLATFORMS:
+        raise ApifyError('上游发现云端采集仅支持 MY / SG 站点的 shopee 或 tiktok。')
+    if not isinstance(keyword, str):
+        raise ApifyError('请填写 1 至 200 字的搜索关键词。')
+    keyword = ' '.join(unicodedata.normalize('NFKC', keyword).split())
+    if not 1 <= len(keyword) <= 200:
+        raise ApifyError('请填写 1 至 200 字的搜索关键词。')
+    if type(limit) is not int or not 1 <= limit <= MAX_ITEMS:
+        raise ApifyError(f'单次条数须为 1 至 {MAX_ITEMS} 的整数。')
+    if not isinstance(refresh, bool) or not isinstance(dry_run, bool):
+        raise ApifyError('refresh 与 dry_run 必须为布尔值。')
+
+    platforms, monthly_limit = _load_config()
+    config = platforms[platform]
+    actor_id = str(config.get('actor_id') or '').replace('/', '~')
+    mapping = config.get('input_mapping')
+    if not ACTOR_ID_RE.fullmatch(actor_id) or not isinstance(mapping, dict):
+        raise ApifyError('请先配置该平台的 Apify Actor ID 和输入映射。')
+    if market not in config.get('supported_markets', MARKET_CURRENCIES):
+        raise ApifyError('当前 Actor 未配置此站点，请更换 Actor 或通过 CSV 导入。')
+    min_items = max(1, int(config.get('min_items') or 1))
+    req_limit = min(MAX_ITEMS, max(limit, min_items))
+    actor_input = _actor_input(mapping, keyword, market, platform, req_limit)
+    estimate = _actor_estimate(config)
+    token = _get_token()
+    fingerprint = json.dumps([platform, market, keyword.casefold(), limit, config], sort_keys=True, ensure_ascii=False)
+    cache_key = hashlib.sha256(fingerprint.encode('utf-8')).hexdigest()
+    now = datetime.now(timezone.utc)
+    created_at, month_key = now.isoformat(), now.strftime('%Y-%m')
+    cached_items = None if refresh else apify_get_cache(conn, cache_key, created_at)
+
+    if dry_run:
+        status = _status(conn, platforms, monthly_limit, token)
+        return {
+            **status,
+            'dry_run': True,
+            'market': market,
+            'platform': platform,
+            'keyword': keyword,
+            'limit': limit,
+            'cache_hit': cached_items is not None,
+            'cached_count': len(cached_items) if cached_items is not None else 0,
+            'estimate_usd': 0.0 if cached_items is not None else float(estimate),
+            'token_configured': bool(TOKEN_RE.fullmatch(token)),
+            'items': [],
+        }
+
+    items = cached_items
+    skipped = 0
+    if items is None:
+        if not TOKEN_RE.fullmatch(token):
+            raise ApifyError('请先在工作台保存有效的 Apify Token，或设置 APIFY_API_TOKEN。')
+        run_id = apify_reserve_run(
+            conn, month_key, platform, market, actor_id, keyword, estimate, monthly_limit, created_at, cache_key,
+            refresh=refresh,
+        )
+        if run_id == 'cache_ready':
+            items = apify_get_cache(conn, cache_key, created_at)
+            if items is None:
+                raise ApifyError('采集缓存刚发生变化，请重新提交查询。', 409)
+        elif run_id == 'in_flight':
+            raise ApifyError('这组关键词正在采集，请稍后查看结果。', 409)
+        elif run_id is None:
+            raise ApifyError('本次额度预留将超过月度上限，请下月再试或通过 CSV 导入。', 429)
+
+    cache_hit = items is not None
+    if cache_hit:
+        apify_log_cache_hit(conn, month_key, platform, market, actor_id, keyword, cache_key, len(items), created_at)
+    else:
+        try:
+            raw_items = _fetch_items(
+                actor_id, actor_input, token, req_limit, estimate,
+                force_permission_level=config.get('force_permission_level'),
+                market=market, platform=platform,
+            )[:limit]
+            finished_at = datetime.now(timezone.utc)
+            items = _normalize_items(raw_items, config, market, platform, finished_at.isoformat())
+            skipped = len(raw_items) - len(items)
+        except Exception as exc:
+            apify_finish_run(
+                conn, run_id, items=None,
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                unbilled=bool(getattr(exc, 'unbilled', False)),
+            )
+            raise
+        apify_finish_run(
+            conn, run_id, items=items, finished_at=finished_at.isoformat(),
+            expires_at=(finished_at + CACHE_TTL).isoformat(),
+            cache_empty=False,
+        )
+
+    return {
+        **_status(conn, platforms, monthly_limit, token),
+        'dry_run': False,
+        'market': market,
+        'platform': platform,
+        'keyword': keyword,
+        'cache_hit': cache_hit,
+        'items_returned': len(items) + skipped,
+        'skipped': skipped,
+        'items': items,
+    }

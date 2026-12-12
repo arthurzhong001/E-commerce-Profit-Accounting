@@ -3,7 +3,7 @@ $project = Split-Path -Parent $PSScriptRoot
 $bundlePython = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' } else { '' }
 
 if (-not $args.Count) {
-    'Usage: run.ps1 workbench | apify-search | reverse-lookup | db-import | db-list | db-detail | db-rescore | fetch-fx | db-clear | settings | test [options]'
+    'Usage: run.ps1 workbench | apify-search | reverse-lookup | db-import | db-list | db-detail | db-rescore | fetch-fx | db-clear | settings | discovery-fetch-amazon | discovery-fetch-apify | discovery-import-csv | discovery-filter | discovery-export-pending | discovery-save-eval | discovery-brief | discovery-promote | discovery-seeds | discovery-ingest-json | discovery-niche-report | discovery-purge-keyword | test [options]'
     exit 0
 }
 

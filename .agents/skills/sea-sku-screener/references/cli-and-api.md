@@ -19,6 +19,18 @@ macOS / Linux 前缀：`PYTHONPATH=sku-screener python3 -B -X utf8 -m sku_screen
 | `db-rescore` | 无 | 无 | 按当前 `settings` 与最新汇率重算全库 SKU |
 | `settings` | 无 | `--show`, `--set KEY=VAL`（每个配置项各用一次） | 查看或更新筛选门槛（更新后自动全量重算） |
 | `db-clear` | `--yes` | 无 | 清空当前库全部 SKU 与 Apify 缓存，保留设置与月度额度账本（**危险，需用户确认**） |
+| `discovery-fetch-amazon` | 无 | `--category all\|home_cleaning\|pet_supplies`, `--site all\|us\|jp`, `--from-html <路径>`, `--refresh`（别名 `--no-cache`） | 抓取美/日亚 Movers & Shakers 榜单入库（支持离线 HTML，24h 缓存） |
+| `discovery-filter` | 无 | `--min-profit-cny 6.00`, `--min-margin 0.15`, `--rescan` | 对上游发现池运行风控过滤与 60g/100g/150g 成本红线反推 |
+| `discovery-export-pending` | 无 | `--limit 20`, `--json` | 导出已过硬过滤且未评估的发现候选（含差评与成本红线） |
+| `discovery-save-eval` | `--file <path>` | 无 | 校验并落库 Agent 100 分评审与微创新方案 JSON 数组 |
+| `discovery-brief` | 无 | `--top 5`, `--out <path>` | 生成每日上游机会发现简报 Markdown（默认 `sku-screener-data/exports/discovery_brief_YYYY-MM-DD.md`） |
+| `discovery-promote` | `<candidate_id>` | `--proposal-index 0`, `--name-zh "..."` | 将人工批准的发现候选单向晋升至下游 `skus`（仅写 `skus`，`stage=sourcing`） |
+| `discovery-seeds` | 无 | `--category all\|home_cleaning\|pet_supplies`, `--json` | 输出 Shopee MY/SG 与 TikTok 网页搜索种子链接 |
+| `discovery-ingest-json` | `--file <path>` | 无 | 批量入库离线脚本或手动导出的列表/差评 JSON（支持 `list`/`reviews`/`batch`） |
+| `discovery-fetch-apify` | `--market MY\|SG`, `--platform shopee\|tiktok`, `--keyword <kw>`, `--category home_cleaning\|pet_supplies` | `--limit 30`, `--refresh`, `--dry-run` | 通过 Apify 云端零主号风险抓取发现列表（共享 7 天缓存与 \$4.50 月软上限，严格 `is_hypothesis=1`） |
+| `discovery-import-csv` | `--file <path>`, `--category home_cleaning\|pet_supplies`, `--source <source_type>` | `--keyword <kw>` | 导入第三方选品平台或官方后台 CSV/TSV 至上游发现假设池（兼容 UTF-8/GB18030 与中英文表头） |
+| `discovery-niche-report` | 无 | `--category all\|home_cleaning\|pet_supplies`, `--source all`, `--min-samples 3`, `--json`, `--out <path>` | 按细分关键词聚合计算 6 项市场与竞争硬指标（自动排除电动/长杆/跨类污染项），输出过线赛道与头部链接 |
+| `discovery-purge-keyword` | `--keyword <kw>`, `--yes` | `--source <source_type>` | 按关键词安全清理未晋升的污染/脏数据候选（自动保护已晋升记录） |
 
 ## 2. 本机 HTTP REST API 路由表（`127.0.0.1:8765`）
 
@@ -44,6 +56,7 @@ macOS / Linux 前缀：`PYTHONPATH=sku-screener python3 -B -X utf8 -m sku_screen
 | `PUT /api/settings`, `PUT /api/apify/config`, `PUT /api/llm/settings` | Workbench + JSON | 更新筛选门槛、Apify Token/Actor 配置、LLM 配置 |
 | `POST /api/browser-pairing` | Workbench + JSON | 显示或轮换浏览器扩展配对码 |
 | `GET /api/ingest/browser/skus`, `POST /api/ingest/browser` | Ext + Bearer（POST 需 JSON） | 浏览器扩展搜索 SKU 并推送实测变体价/采购预览 |
+| `POST /api/discovery/ingest` | Ext + Bearer + JSON | 浏览器扩展推送 Shopee MY/SG 列表、1–3 星差评与 TikTok 搜索线索至上游发现池（`discovery_*` 表，与下游隔离） |
 
 ## 3. 环境变量、枚举与导入规则
 

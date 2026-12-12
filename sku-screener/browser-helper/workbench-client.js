@@ -71,6 +71,11 @@
         }
         return data;
       },
+      async ingestDiscovery(payload) {
+        const data = await request('/api/discovery/ingest', payload);
+        if (!data.ok) throw new Error('工作台未确认发现池入库。');
+        return data;
+      },
       skuUrl(id) {
         if (!Number.isSafeInteger(id) || id < 1) throw new Error('无效的 SKU 编号。');
         return `${endpoint}/?sku=${id}`;

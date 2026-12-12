@@ -7,7 +7,9 @@ import csv
 import hashlib
 import io
 import json
+import math
 import re
+import sqlite3
 import webbrowser
 from datetime import datetime, timezone
 from decimal import InvalidOperation
@@ -79,6 +81,7 @@ MAX_BODY_BYTES = 16 * 1024 * 1024
 BROWSER_PUSH_PATH = '/api/ingest/browser'
 BROWSER_SKUS_PATH = f'{BROWSER_PUSH_PATH}/skus'
 BROWSER_PAIRING_PATH = '/api/browser-pairing'
+DISCOVERY_INGEST_PATH = '/api/discovery/ingest'
 EXTENSION_ORIGIN = re.compile(r'chrome-extension://[a-p]{32}')
 DOMESTIC_SOURCE_PATH = re.compile(r'/api/skus/(\d+)/source-domestic(?:/([a-f0-9-]+))?')
 BATCH_SOURCE_PATH = re.compile(r'/api/pipeline/source-batch(?:/([a-f0-9-]+))?')
@@ -90,6 +93,174 @@ CONTENT_TYPES = {
     '.js': 'application/javascript; charset=utf-8',
     '.json': 'application/json; charset=utf-8',
 }
+
+
+_SHOPEE_PDP_URL_RE = re.compile(
+    r'^https?://(?:www\.|m\.)?shopee\.(?:com\.my|sg)/(?:[^?#]*-i\.\d+\.\d+|product/\d+/\d+)(?:[/?#]|$)',
+    re.I,
+)
+
+
+def _opt_finite_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        num = float(s)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _opt_nonneg_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        num = int(float(s))
+    except (TypeError, ValueError):
+        return None
+    return num if num >= 0 else None
+
+
+def _handle_discovery_ingest(
+    conn: sqlite3.Connection,
+    payload: dict[str, Any],
+    authorization: str | None = None,
+) -> dict[str, Any]:
+    from . import db, discovery_pipeline as dp
+    from .io import safe_http_url
+
+    mode = str(payload.get('mode') or '').strip()
+    if mode not in ('list', 'reviews'):
+        raise BrowserIngestError('mode 仅支持 list 或 reviews。', 400)
+    category_bucket = str(payload.get('category_bucket') or '').strip()
+    if category_bucket not in db.VALID_DISCOVERY_CATEGORIES:
+        raise BrowserIngestError(f'无效品类：{category_bucket}', 400)
+
+    inserted = 0
+    deduped = 0
+    reviews_inserted = 0
+    reviews_deduped = 0
+    candidate_ids: list[int] = []
+
+    if mode == 'list':
+        items = payload.get('items')
+        if not isinstance(items, list) or not items:
+            raise BrowserIngestError('list 模式需要非空 items 数组。', 400)
+        if len(items) > 50:
+            raise BrowserIngestError('单次抓取最多提交 50 条候选项。', 400)
+        default_source = str(payload.get('source_type') or '').strip()
+        default_kw = ' '.join(str(payload.get('search_keyword') or '').split()).strip().lower()[:120] or dp.extract_search_keyword(payload.get('page_url'))
+        prepared: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            src = str(item.get('source_type') or default_source).strip()
+            title = ' '.join(str(item.get('title') or '').split()).strip()
+            if not title or src not in db.VALID_DISCOVERY_SOURCE_TYPES:
+                continue
+            src_url = safe_http_url(item.get('source_url')) if item.get('source_url') else None
+            thumb = safe_http_url(item.get('thumbnail_url')) if item.get('thumbnail_url') else None
+            sales_hint = str(item.get('observed_sales_hint') or '').strip()[:80] or None
+            item_kw = ' '.join(str(item.get('search_keyword') or '').split()).strip().lower()[:120] or default_kw
+            prepared.append({
+                'dedupe_key': dp.make_dedupe_key(src, src_url, title),
+                'source_type': src,
+                'category_bucket': category_bucket,
+                'source_url': dp.canonicalize_source_url(src, src_url) or src_url,
+                'title': title[:300],
+                'thumbnail_url': thumb,
+                'observed_price_local': _opt_finite_float(item.get('observed_price_local')),
+                'observed_currency': str(item.get('observed_currency') or '').strip().upper() or None,
+                'observed_sales_hint': sales_hint,
+                'rating_score': _opt_finite_float(item.get('rating_score')),
+                'review_count': _opt_nonneg_int(item.get('review_count')),
+                'is_local_seller_hint': int(bool(item['is_local_seller_hint'])) if item.get('is_local_seller_hint') is not None else None,
+                'search_keyword': item_kw,
+                'shop_id': str(item.get('shop_id') or '').strip() or dp.extract_shop_id(src, src_url),
+                'sales_count_est': _opt_nonneg_int(item.get('sales_count_est')) if item.get('sales_count_est') is not None else dp.parse_sales_count_est(sales_hint),
+                'recent_30d_reviews': _opt_nonneg_int(item.get('recent_30d_reviews')),
+                'latest_review_date': str(item.get('latest_review_date') or '').strip()[:20] or None,
+                'raw_payload_json': item,
+            })
+        if not prepared:
+            raise BrowserIngestError('list 模式未包含任何有效候选项（缺少合法 source_type 或 title）。', 400)
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if authorization is not None:
+                require_browser_token(conn, authorization)
+            for row_data in prepared:
+                cid, was_ins = db.upsert_discovery_candidate(conn, row_data, commit=False)
+                candidate_ids.append(cid)
+                if was_ins:
+                    inserted += 1
+                else:
+                    deduped += 1
+    else:
+        product = payload.get('product') or {}
+        reviews = payload.get('reviews') or []
+        if not isinstance(product, dict) or not isinstance(reviews, list):
+            raise BrowserIngestError('reviews 模式需要 product 对象与 reviews 数组。', 400)
+        src = str(product.get('source_type') or payload.get('source_type') or '').strip()
+        title = ' '.join(str(product.get('title') or '').split()).strip()
+        src_url = safe_http_url(product.get('source_url') or payload.get('page_url'))
+        if src not in ('shopee_my_list', 'shopee_sg_list') or not title:
+            raise BrowserIngestError('reviews 模式仅支持 Shopee MY/SG 商品详情页，且需提供有效 title。', 400)
+        if not src_url or not _SHOPEE_PDP_URL_RE.match(src_url):
+            raise BrowserIngestError('当前页面不是 Shopee 商品详情页（缺少 -i.<shop>.<item> 或 /product/<shop>/<item>），请先进入具体商品页再抓差评。', 400)
+        valid_reviews = [
+            r for r in reviews[:100]
+            if isinstance(r, dict)
+            and ' '.join(str(r.get('review_text') or '').split()).strip()
+            and not isinstance(r.get('star_rating'), bool)
+            and (_opt_nonneg_int(r.get('star_rating')) or 0) in (1, 2, 3)
+        ]
+        if not valid_reviews:
+            raise BrowserIngestError('当前页面未提取到有效的 1–3 星差评，请先切换至 1–3 星筛选页并滚动加载评价后再抓取。', 400)
+        dk = dp.make_dedupe_key(src, src_url, title)
+        rec_30d, latest_dt = dp.summarize_review_recency(valid_reviews)
+        if product.get('recent_30d_reviews') is not None:
+            rec_30d = _opt_nonneg_int(product.get('recent_30d_reviews'))
+        if product.get('latest_review_date'):
+            latest_dt = str(product.get('latest_review_date')).strip()[:20]
+        sales_hint = str(product.get('observed_sales_hint') or '').strip()[:80] or None
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if authorization is not None:
+                require_browser_token(conn, authorization)
+            cid, was_ins = db.upsert_discovery_candidate(
+                conn,
+                {
+                    'dedupe_key': dk, 'source_type': src, 'category_bucket': category_bucket,
+                    'source_url': dp.canonicalize_source_url(src, src_url) or src_url,
+                    'title': title[:300],
+                    'thumbnail_url': safe_http_url(product.get('thumbnail_url')) if product.get('thumbnail_url') else None,
+                    'observed_price_local': _opt_finite_float(product.get('observed_price_local')),
+                    'observed_currency': str(product.get('observed_currency') or '').strip().upper() or None,
+                    'observed_sales_hint': sales_hint,
+                    'shop_id': str(product.get('shop_id') or '').strip() or dp.extract_shop_id(src, src_url),
+                    'sales_count_est': _opt_nonneg_int(product.get('sales_count_est')) if product.get('sales_count_est') is not None else dp.parse_sales_count_est(sales_hint),
+                    'recent_30d_reviews': rec_30d,
+                    'latest_review_date': latest_dt,
+                },
+                commit=False,
+                preserve_existing_listing=True,
+            )
+            candidate_ids.append(cid)
+            inserted, deduped = (1, 0) if was_ins else (0, 1)
+            reviews_inserted, reviews_deduped = db.insert_discovery_reviews(conn, cid, valid_reviews, commit=False)
+
+    return {
+        'ok': True, 'mode': mode,
+        'inserted': inserted, 'deduped': deduped,
+        'reviews_inserted': reviews_inserted, 'reviews_deduped': reviews_deduped,
+        'candidate_ids': candidate_ids,
+    }
 
 
 def _csv_safe(value: Any) -> str:
@@ -297,7 +468,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: Any) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
         headers = None
-        if self._extension_origin is not None and urlparse(self.path).path in (BROWSER_PUSH_PATH, BROWSER_SKUS_PATH):
+        if self._extension_origin is not None and urlparse(self.path).path in (BROWSER_PUSH_PATH, BROWSER_SKUS_PATH, DISCOVERY_INGEST_PATH):
             headers = {'Access-Control-Allow-Origin': self._extension_origin, 'Vary': 'Origin'}
         self._send_bytes(status, raw, 'application/json; charset=utf-8', headers)
 
@@ -365,7 +536,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self) -> None:
         path = urlparse(self.path).path
-        allowed_method = {BROWSER_PUSH_PATH: 'POST', BROWSER_SKUS_PATH: 'GET'}.get(path)
+        allowed_method = {BROWSER_PUSH_PATH: 'POST', BROWSER_SKUS_PATH: 'GET', DISCOVERY_INGEST_PATH: 'POST'}.get(path)
         if allowed_method is None:
             self._send_json(404, {'error': '未知路径。'})
             return
@@ -654,6 +825,17 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     authorization = self.headers.get('Authorization')
                     require_browser_token(conn, authorization)
                     result = ingest_browser_observation(conn, self._read_json_body(), authorization)
+                    self._send_json(200, result)
+                finally:
+                    conn.close()
+                return
+            if path == DISCOVERY_INGEST_PATH:
+                self._check_extension_request(write=True)
+                conn = self._open_db()
+                try:
+                    authorization = self.headers.get('Authorization')
+                    require_browser_token(conn, authorization)
+                    result = _handle_discovery_ingest(conn, self._read_json_body(), authorization)
                     self._send_json(200, result)
                 finally:
                     conn.close()

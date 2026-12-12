@@ -40,6 +40,51 @@ function permitted(raw) {
   }
 }
 
+const discoveryHosts = new Set([
+  'shopee.com.my', 'www.shopee.com.my', 'm.shopee.com.my',
+  'shopee.sg', 'www.shopee.sg', 'm.shopee.sg',
+  'tiktok.com', 'www.tiktok.com', 'm.tiktok.com',
+]);
+
+const discoveryShopeePdpRe = /^https:\/\/(?:www\.|m\.)?shopee\.(?:com\.my|sg)\/(?:[^?#]*-i\.\d+\.\d+|product\/\d+\/\d+)(?:[/?#]|$)/i;
+
+function permittedDiscovery(raw) {
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      discoveryHosts.has(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+async function captureDiscovery(tabId, mode) {
+  if (!['list', 'reviews'].includes(mode)) throw Error('不支持的发现抓取模式。');
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.active || !permittedDiscovery(tab.url)) {
+    throw Error('当前页面不支持上游发现抓取（仅限 Shopee MY/SG 与 TikTok 网页版）。');
+  }
+  if (mode === 'reviews' && !discoveryShopeePdpRe.test(tab.url)) {
+    throw Error('请先打开具体 Shopee MY/SG 商品详情页再抓取 1–3 星差评。');
+  }
+  await chrome.scripting.executeScript({target: {tabId}, files: ['content_discovery.js']});
+  const [res] = await chrome.scripting.executeScript({
+    target: {tabId},
+    func: captureMode => {
+      const api = globalThis.DiscoveryExtract;
+      if (!api) throw new Error('发现抓取脚本未加载。');
+      return captureMode === 'reviews'
+        ? api.extractDiscoveryReviews(document, location.href)
+        : api.extractDiscoveryList(document, location.href);
+    },
+    args: [mode],
+  });
+  if (res?.error) throw Error(res.error.message || String(res.error));
+  if (!res?.result) throw Error('未能从当前页面提取到发现数据。');
+  if (res.result.error) throw Error(res.result.error);
+  return res.result;
+}
+
 async function readQuote(tabId, documentId, task, url) {
   const isYiwugo = ['www.yiwugo.com', 'yiwugo.com'].includes(new URL(url).hostname);
   const [read] = await chrome.scripting.executeScript({
@@ -205,6 +250,9 @@ chrome.runtime.onMessage.addListener((request, sender, respond) => {
       }
       if (request.action === 'workbench-read-quote' && Number.isInteger(request.tabId)) {
         return await readWorkbenchQuote(request.tabId, request.expectedUrl);
+      }
+      if (request.action === 'discovery-capture' && Number.isInteger(request.tabId)) {
+        return await captureDiscovery(request.tabId, request.mode);
       }
       throw Error('未识别的操作。');
     } finally {

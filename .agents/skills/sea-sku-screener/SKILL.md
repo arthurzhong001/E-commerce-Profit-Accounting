@@ -38,6 +38,7 @@ description: >-
 
 ### Step 2：全链路扣费算拿货上限与初筛
 - 跑 `db-rescore` 或查询 `GET /api/skus?bucket=needs_sourcing&markets=MY,SG`，按当前站点范围筛掉敏感品、无销量或低销量的已观测商品，以及现有报价按当前售价测算亏损的 SKU。批量寻源跳过自动淘汰项，超出计费重门槛的方案无法通过利润初筛。
+- **承接上游 `sea-product-discovery` 晋升品**：通过 `discovery-promote` 建档的 SKU 初始仅有 `skus` 记录（`stage='sourcing'`、0 条 `market_listings`），带 `markets=MY,SG` 筛选会被隐藏；查看此类候选请运行 `db-list --stage sourcing`（勿带 `--market`）、调用 `GET /api/skus?bucket=needs_sourcing`（不带 `markets=`）或在 Web 工作台将市场筛选切至 **「全部五国」**，并优先读取 `notes` 中的 `[HYPOTHESIS - NOT VERIFIED]` 与 `1688 搜款词` 完成海外核价与 1688 实核。
 - 重点读取每个候选的**单件裸货上限**（`max_piece_price_cny`，已扣默认国内运费估算；缺实重时看 `50g / 150g / 250g` 区间上限）。多件组合装必须同时检查**计费重是否超过 300g**。
 
 ### Step 3：两步国内核源（拿样前必做 1688 以图搜款）

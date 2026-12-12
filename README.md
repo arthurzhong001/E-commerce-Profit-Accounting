@@ -14,7 +14,8 @@
 ```text
 marketResearch/
 ├── AGENTS.md                        # 跨 AI Agent 通用入口与红线
-├── .agents/skills/sea-sku-screener/ # 端到端选品 SOP Skill（SKILL.md + 3 份 references/）
+├── .agents/skills/sea-product-discovery/ # 上游免费机会发现 Skill（SKILL.md + 3 份 references/）
+├── .agents/skills/sea-sku-screener/      # 下游核价拿样 SOP Skill（SKILL.md + 3 份 references/）
 ├── docs/                            # 仅留 3 份核心活文档（历史稿在 docs/archive/）
 │   ├── 需求说明书.md
 │   ├── 架构与使用指南.md
@@ -22,7 +23,7 @@ marketResearch/
 ├── sku-screener/                    # 纯代码目录（零 pip/npm 依赖）
 │   ├── configs/                     # 五国×双平台 2026 费率卡、Apify Actor 预设
 │   ├── scripts/run.ps1              # Windows 一键启动脚本
-│   ├── sku_screener/                # 费率/汇率/计分/寻源/SQLite v10/本地工作台
+│   ├── sku_screener/                # 费率/汇率/计分/寻源/发现管线/SQLite v11/本地工作台
 │   ├── browser-helper/              # 浏览器扩展，独立变体核价回传工作台
 │   └── tests/                       # 自动化单元测试
 └── sku-screener-data/               # 纯运行数据目录（.gitignore 忽略，不入 Git）
@@ -54,7 +55,8 @@ marketResearch/
 ### 3. 交给任意 AI Agent 自动选品
 Antigravity、Codex、Claude Code、Cursor、Gemini CLI 等打开本仓库后，直接遵循以下标准入口即可端到端完成数据获取、算上限、1688 以图搜款、独立变体核价与利润终审：
 - 通用入口：[AGENTS.md](AGENTS.md)
-- 端到端选品 Skill：[.agents/skills/sea-sku-screener/SKILL.md](.agents/skills/sea-sku-screener/SKILL.md)
+- 上游机会发现 Skill：[.agents/skills/sea-product-discovery/SKILL.md](.agents/skills/sea-product-discovery/SKILL.md)
+- 下游端到端核价 Skill：[.agents/skills/sea-sku-screener/SKILL.md](.agents/skills/sea-sku-screener/SKILL.md)
 - 核源核价与旺旺 SOP：[.agents/skills/sea-sku-screener/references/sourcing-and-verify-sop.md](.agents/skills/sea-sku-screener/references/sourcing-and-verify-sop.md)
 - 排坑速查与 CLI/API：[.agents/skills/sea-sku-screener/references/pitfalls-and-audit.md](.agents/skills/sea-sku-screener/references/pitfalls-and-audit.md) · [.agents/skills/sea-sku-screener/references/cli-and-api.md](.agents/skills/sea-sku-screener/references/cli-and-api.md)
 

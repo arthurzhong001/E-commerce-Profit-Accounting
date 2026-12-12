@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from decimal import InvalidOperation
 from typing import Any
 
 from .collectors.apify_client import DEFAULT_LIMIT, MARKET_CURRENCIES, PLATFORMS, ApifyError, apify_search
@@ -146,6 +147,67 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_clr = sub.add_parser('db-clear', help='清空所有测试 SKU 数据（保留稳健副业档配置）')
     p_clr.add_argument('--yes', action='store_true', required=True, help='确认清空')
+
+    p_da = sub.add_parser('discovery-fetch-amazon', help='抓取美/日亚 Movers & Shakers 榜单入库（支持 --from-html 离线兜底）')
+    p_da.add_argument('--category', default='all', choices=['all', 'home_cleaning', 'pet_supplies'])
+    p_da.add_argument('--site', default='all', choices=['all', 'us', 'jp'])
+    p_da.add_argument('--from-html', dest='from_html', default=None, help='本地保存的榜单 HTML 文件路径')
+    p_da.add_argument('--refresh', '--no-cache', dest='no_cache', action='store_true', help='忽略 24 小时本地缓存')
+
+    p_df = sub.add_parser('discovery-filter', help='对上游发现池运行确定性风控与 60g/100g/150g 成本上限反推')
+    p_df.add_argument('--min-profit-cny', default='6.00', help='最低单件稳态净利（默认 6.00）')
+    p_df.add_argument('--min-margin', default='0.15', help='最低稳态净利率（默认 0.15）')
+    p_df.add_argument('--rescan', action='store_true', help='重新过滤所有未晋升候选')
+
+    p_de = sub.add_parser('discovery-export-pending', help='导出通过硬过滤且未评估的候选项（含差评与成本红线）')
+    p_de.add_argument('--limit', type=int, default=20)
+    p_de.add_argument('--json', action='store_true', dest='as_json', help='输出 JSON')
+
+    p_ds = sub.add_parser('discovery-save-eval', help='校验并批量落库 Agent 100 分评审与微创新方案 JSON')
+    p_ds.add_argument('--file', required=True, help='评估 JSON 数组文件路径')
+
+    p_db = sub.add_parser('discovery-brief', help='生成每日 Top N 机会发现简报 Markdown')
+    p_db.add_argument('--top', type=int, default=5)
+    p_db.add_argument('--out', default=None, help='输出路径（默认 sku-screener-data/exports/discovery_brief_YYYY-MM-DD.md）')
+
+    p_dp = sub.add_parser('discovery-promote', help='将人工批准的发现候选项单向晋升至下游 skus（待查 1688）')
+    p_dp.add_argument('candidate_id', type=int)
+    p_dp.add_argument('--proposal-index', type=int, default=0)
+    p_dp.add_argument('--name-zh', default=None)
+
+    p_dq = sub.add_parser('discovery-seeds', help='输出 Shopee MY/SG 与 TikTok 网页搜索种子链接')
+    p_dq.add_argument('--category', default='all', choices=['all', 'home_cleaning', 'pet_supplies'])
+    p_dq.add_argument('--json', action='store_true', dest='as_json')
+
+    p_di = sub.add_parser('discovery-ingest-json', help='从 JSON 文件批量入库列表/差评（供离线脚本或手动导出使用）')
+    p_di.add_argument('--file', required=True, help='入库 JSON 文件路径（支持 list / reviews / batch）')
+
+    p_dn = sub.add_parser('discovery-niche-report', help='按细分关键词输出 6 项硬指标赛道量化报告及待深挖差评头部链接')
+    p_dn.add_argument('--category', default='all', choices=['all', 'home_cleaning', 'pet_supplies'])
+    p_dn.add_argument('--source', default='all', help='限定来源类型（默认 all）')
+    p_dn.add_argument('--min-samples', type=int, default=3, help='赛道最小样本条数（默认 3）')
+    p_dn.add_argument('--json', action='store_true', dest='as_json', help='输出 JSON 格式')
+    p_dn.add_argument('--out', default=None, help='可选保存 Markdown/JSON 报告路径')
+
+    p_dap = sub.add_parser('discovery-fetch-apify', help='通过 Apify 云端零主号风险抓取 MY/SG Shopee 或 TikTok 发现列表（严格 is_hypothesis=1，共享 7 天缓存）')
+    p_dap.add_argument('--market', required=True, choices=['MY', 'SG'])
+    p_dap.add_argument('--platform', required=True, choices=['shopee', 'tiktok'])
+    p_dap.add_argument('--keyword', required=True, help='搜索关键词')
+    p_dap.add_argument('--category', required=True, choices=['home_cleaning', 'pet_supplies'])
+    p_dap.add_argument('--limit', type=int, default=30, help='单次条数（默认 30，最多 50）')
+    p_dap.add_argument('--refresh', action='store_true', help='忽略 7 天缓存强制刷新（会重新计费）')
+    p_dap.add_argument('--dry-run', action='store_true', dest='dry_run', help='仅查本月余额、缓存状态与预估费用，不发起请求')
+
+    p_dc = sub.add_parser('discovery-import-csv', help='导入第三方选品平台或官方后台导出的 CSV/TSV 至上游发现假设池')
+    p_dc.add_argument('--file', required=True, help='CSV/TSV 文件路径')
+    p_dc.add_argument('--category', required=True, choices=['home_cleaning', 'pet_supplies'])
+    p_dc.add_argument('--source', required=True, help='来源类型（如 shopee_my_list / shopee_sg_list / tiktok_my_video）')
+    p_dc.add_argument('--keyword', default=None, help='可选统一搜索关键词标签')
+
+    p_dpk = sub.add_parser('discovery-purge-keyword', help='按关键词定向清理未晋升的污染/脏数据候选（自动保护已晋升记录）')
+    p_dpk.add_argument('--keyword', required=True, help='待清理的 search_keyword')
+    p_dpk.add_argument('--source', default=None, help='可选限定 source_type')
+    p_dpk.add_argument('--yes', action='store_true', required=True, help='确认清理')
     return parser
 
 
@@ -269,7 +331,123 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(json.dumps(get_settings(conn), ensure_ascii=False, indent=2))
             return 0
-    except (ValueError, KeyError, FileNotFoundError, OSError, json.JSONDecodeError) as exc:
+
+        if args.command == 'discovery-fetch-amazon':
+            from .discovery_sources import fetch_amazon_movers
+
+            res = fetch_amazon_movers(
+                conn, category=args.category, site=args.site,
+                from_html=args.from_html, use_cache=not args.no_cache,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-filter':
+            from .discovery_pipeline import filter_pending_candidates
+
+            res = filter_pending_candidates(
+                conn, min_profit_cny=args.min_profit_cny, min_margin=args.min_margin, rescan=args.rescan,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-export-pending':
+            from .discovery_pipeline import export_pending_candidates
+
+            rows = export_pending_candidates(conn, limit=args.limit)
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-save-eval':
+            from pathlib import Path
+            from .discovery_pipeline import save_discovery_evaluations
+
+            raw_items = json.loads(Path(args.file).read_text(encoding='utf-8-sig'))
+            res = save_discovery_evaluations(conn, raw_items)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-brief':
+            from .discovery_pipeline import generate_discovery_brief
+
+            out_file, _ = generate_discovery_brief(conn, top=args.top, out_path=args.out)
+            print(json.dumps({'brief_path': str(out_file)}, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-promote':
+            from .discovery_pipeline import promote_discovery_candidate
+
+            res = promote_discovery_candidate(
+                conn, args.candidate_id, proposal_index=args.proposal_index, name_zh=args.name_zh,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-seeds':
+            from .discovery_pipeline import build_seed_queries
+
+            seeds = build_seed_queries(category=args.category)
+            if args.as_json:
+                print(json.dumps(seeds, ensure_ascii=False, indent=2))
+            else:
+                for s in seeds:
+                    print(f"[{s['category_bucket']}][{s['source_type']}] {s['keyword']} -> {s['url']}")
+            return 0
+
+        if args.command == 'discovery-ingest-json':
+            from pathlib import Path
+            from .discovery_pipeline import ingest_discovery_payload
+
+            raw_payload = json.loads(Path(args.file).read_text(encoding='utf-8-sig'))
+            res = ingest_discovery_payload(conn, raw_payload)
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-niche-report':
+            from pathlib import Path
+            from . import io as io_mod
+            from .discovery_pipeline import compute_niche_report, format_niche_report_md
+
+            rep = compute_niche_report(
+                conn, category=args.category, source_type=args.source, min_samples=args.min_samples,
+            )
+            out_text = json.dumps(rep, ensure_ascii=False, indent=2) if args.as_json else format_niche_report_md(rep)
+            if args.out:
+                with io_mod.atomic_text(Path(args.out)) as handle:
+                    handle.write(out_text)
+            print(out_text)
+            return 0
+
+        if args.command == 'discovery-fetch-apify':
+            from .discovery_pipeline import fetch_discovery_apify
+
+            res = fetch_discovery_apify(
+                conn, market=args.market, platform=args.platform,
+                keyword=args.keyword, category_bucket=args.category,
+                limit=args.limit, refresh=args.refresh, dry_run=args.dry_run,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-import-csv':
+            from .discovery_pipeline import import_discovery_csv
+
+            res = import_discovery_csv(
+                conn, args.file, category_bucket=args.category,
+                source_type=args.source, search_keyword=args.keyword,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == 'discovery-purge-keyword':
+            from . import db as db_mod
+
+            res = db_mod.delete_discovery_candidates_by_keyword(
+                conn, args.keyword, source_type=args.source,
+            )
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+    except (ValueError, KeyError, FileNotFoundError, OSError, json.JSONDecodeError, InvalidOperation, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     finally:

@@ -1823,7 +1823,7 @@ class PipelineAndTranslatorTests(unittest.TestCase):
         self.conn.close()
         self.conn = db.init_db(self.db_path)
 
-        self.assertEqual(self.conn.execute('PRAGMA user_version').fetchone()[0], 10)
+        self.assertEqual(self.conn.execute('PRAGMA user_version').fetchone()[0], db.SCHEMA_VERSION)
         single = db.get_sku_detail(self.conn, sku_ids[1])
         self.assertEqual(single['sku']['weight_status'], 'confirmed')
         self.assertEqual(single['sku']['weight_verified_quote_id'], selected_quotes[1])

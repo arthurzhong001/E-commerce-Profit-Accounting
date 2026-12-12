@@ -17,10 +17,18 @@ from urllib.parse import urlsplit, urlunsplit
 from .paths import get_db_path
 from .spec_match import build_sku_spec_profile, evaluate_quote_match, parse_quote_metadata
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 12
 SALES_CALENDAR_TZ = timezone(timedelta(hours=8))
 
 VALID_STAGES = ('inbox', 'sourcing', 'verifying', 'shortlist', 'sampling', 'rejected')
+VALID_DISCOVERY_SOURCE_TYPES = (
+    'amazon_us_movers', 'amazon_jp_movers', 'shopee_my_list', 'shopee_sg_list',
+    'tiktok_my_video', 'tiktok_sg_video', 'manual_1688',
+)
+VALID_DISCOVERY_CATEGORIES = ('home_cleaning', 'pet_supplies')
+VALID_DISCOVERY_FILTER_STATUSES = ('pending', 'passed', 'rejected', 'bundle_only')
+VALID_DISCOVERY_STATUSES = ('new', 'filtered', 'evaluated', 'shortlisted', 'promoted', 'archived')
+VALID_DISCOVERY_VERDICTS = ('top_pick', 'watch', 'reject')
 VALID_FREIGHT_STATUSES = ('estimated', 'starting_from', 'confirmed')
 VALID_FREIGHT_WAREHOUSES = ('yiwu', 'dongguan')
 VALID_SPEC_VERIFIED_STATUSES = ('unverified', 'confirmed_same', 'mismatch')
@@ -236,6 +244,69 @@ CREATE TABLE IF NOT EXISTS browser_pairing (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     token TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS discovery_candidates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    source_type TEXT NOT NULL,
+    category_bucket TEXT NOT NULL,
+    source_url TEXT,
+    title TEXT NOT NULL,
+    thumbnail_url TEXT,
+    observed_price_local REAL,
+    observed_currency TEXT,
+    observed_sales_hint TEXT,
+    rating_score REAL,
+    review_count INTEGER,
+    is_local_seller_hint INTEGER,
+    search_keyword TEXT,
+    shop_id TEXT,
+    sales_count_est INTEGER,
+    recent_30d_reviews INTEGER,
+    latest_review_date TEXT,
+    hard_filter_status TEXT NOT NULL DEFAULT 'pending',
+    hard_filter_reason TEXT,
+    max_cost_cny_60g REAL,
+    max_cost_cny_100g REAL,
+    max_cost_cny_150g REAL,
+    status TEXT NOT NULL DEFAULT 'new',
+    promoted_sku_id INTEGER,
+    captured_at TEXT NOT NULL,
+    raw_payload_json TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_disc_cand_status ON discovery_candidates(status, hard_filter_status);
+CREATE INDEX IF NOT EXISTS idx_disc_cand_source ON discovery_candidates(source_type, category_bucket);
+
+CREATE TABLE IF NOT EXISTS discovery_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidate_id INTEGER NOT NULL REFERENCES discovery_candidates(id) ON DELETE CASCADE,
+    star_rating INTEGER NOT NULL,
+    review_text TEXT NOT NULL,
+    review_lang TEXT,
+    review_date TEXT,
+    review_hash TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    UNIQUE(candidate_id, review_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_disc_rev_cand ON discovery_reviews(candidate_id);
+
+CREATE TABLE IF NOT EXISTS discovery_evaluations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    candidate_id INTEGER NOT NULL UNIQUE REFERENCES discovery_candidates(id) ON DELETE CASCADE,
+    is_hypothesis INTEGER NOT NULL DEFAULT 1 CHECK (is_hypothesis = 1),
+    rubric_scores_json TEXT NOT NULL,
+    total_score INTEGER NOT NULL,
+    verdict TEXT NOT NULL,
+    pain_points_json TEXT,
+    upgrade_proposals_json TEXT,
+    sourcing_1688_queries_json TEXT,
+    tiktok_hook_idea TEXT,
+    evaluated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_disc_eval_verdict ON discovery_evaluations(verdict, total_score DESC);
 """
 
 
@@ -1247,6 +1318,54 @@ def _clean_spec_text(value: Any) -> str | None:
     return text[:120] if text else None
 
 
+def _migrate_v11_discovery_tables(conn: sqlite3.Connection) -> None:
+    """Ensure discovery_* tables and review_hash column exist for v11 databases."""
+    rev_cols = {str(r[1]) for r in conn.execute('PRAGMA table_info(discovery_reviews)')}
+    if rev_cols and 'review_hash' not in rev_cols:
+        conn.execute("ALTER TABLE discovery_reviews ADD COLUMN review_hash TEXT NOT NULL DEFAULT ''")
+    if rev_cols:
+        conn.execute(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_discovery_reviews_dedupe '
+            'ON discovery_reviews(candidate_id, review_hash)'
+        )
+
+
+def _migrate_v12_discovery_niche_columns(conn: sqlite3.Connection) -> None:
+    """Add v12 niche/demand quantitative columns and backfill shop_id & sales_count_est."""
+    cols = {str(r[1]) for r in conn.execute('PRAGMA table_info(discovery_candidates)')}
+    if not cols:
+        return
+    add_defs = (
+        ('search_keyword', 'TEXT'),
+        ('shop_id', 'TEXT'),
+        ('sales_count_est', 'INTEGER'),
+        ('recent_30d_reviews', 'INTEGER'),
+        ('latest_review_date', 'TEXT'),
+    )
+    for col, col_type in add_defs:
+        if col not in cols:
+            conn.execute(f'ALTER TABLE discovery_candidates ADD COLUMN {col} {col_type}')
+    conn.execute(
+        'CREATE INDEX IF NOT EXISTS idx_disc_cand_niche '
+        'ON discovery_candidates(source_type, search_keyword)'
+    )
+    rows = conn.execute(
+        'SELECT id, source_type, source_url, observed_sales_hint, shop_id, sales_count_est '
+        'FROM discovery_candidates WHERE shop_id IS NULL OR sales_count_est IS NULL'
+    ).fetchall()
+    if rows:
+        from .discovery_pipeline import extract_shop_id, parse_sales_count_est
+
+        for r in rows:
+            new_shop = r['shop_id'] or extract_shop_id(str(r['source_type'] or ''), r['source_url'])
+            new_sales = r['sales_count_est'] if r['sales_count_est'] is not None else parse_sales_count_est(r['observed_sales_hint'])
+            if new_shop != r['shop_id'] or new_sales != r['sales_count_est']:
+                conn.execute(
+                    'UPDATE discovery_candidates SET shop_id = ?, sales_count_est = ? WHERE id = ?',
+                    (new_shop, new_sales, int(r['id'])),
+                )
+
+
 def init_db(db_path: str | Path | None = None) -> sqlite3.Connection:
     """Create tables if needed, run migrations, seed defaults, and return an open connection."""
     conn = connect(db_path)
@@ -1268,6 +1387,8 @@ def init_db(db_path: str | Path | None = None) -> sqlite3.Connection:
             _migrate_v8_evidence_columns(conn)
             _migrate_v9_evidence_and_spec_verifications(conn, prev_ver=ver)
             _migrate_v10_quote_weight_binding(conn, prev_ver=ver)
+            _migrate_v11_discovery_tables(conn)
+            _migrate_v12_discovery_niche_columns(conn)
             now = utc_now()
             for key, value in DEFAULT_SETTINGS.items():
                 conn.execute(
@@ -1279,7 +1400,7 @@ def init_db(db_path: str | Path | None = None) -> sqlite3.Connection:
                 from .importer import repair_legacy_json_sales
 
                 repair_legacy_json_sales(conn)
-            if ver < SCHEMA_VERSION and has_skus:
+            if ver < 10 and has_skus:
                 from .scoring import rescore_all
 
                 rescore_all(conn, commit=False)
@@ -3159,3 +3280,417 @@ def clear_all_sku_data(conn: sqlite3.Connection) -> int:
         cur = conn.execute('DELETE FROM skus')
         conn.execute('DELETE FROM apify_cache')
     return int(cur.rowcount or 0)
+
+
+def _norm_review_hash(star_rating: int, review_text: str, review_date: str | None) -> str:
+    norm_text = ' '.join(str(review_text or '').split()).strip().lower()
+    norm_date = ' '.join(str(review_date or '').split()).strip().lower()
+    raw = f'{int(star_rating)}|{norm_text}|{norm_date}'
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def _merge_discovery_raw_payload(existing_raw: str | None, incoming_raw: str | None) -> str | None:
+    if incoming_raw is None:
+        return existing_raw
+    if not existing_raw:
+        return incoming_raw
+    try:
+        old_obj = json.loads(existing_raw)
+        new_obj = json.loads(incoming_raw)
+    except Exception:
+        return incoming_raw
+    if isinstance(old_obj, dict) and isinstance(new_obj, dict):
+        if 'reverse_cost_meta' in old_obj and 'reverse_cost_meta' not in new_obj:
+            merged = dict(new_obj)
+            merged['reverse_cost_meta'] = old_obj['reverse_cost_meta']
+            return json.dumps(merged, ensure_ascii=False)
+    return incoming_raw
+
+
+def upsert_discovery_candidate(
+    conn: sqlite3.Connection,
+    data: dict[str, Any],
+    *,
+    commit: bool = True,
+    preserve_existing_listing: bool = False,
+) -> tuple[int, bool]:
+    """Insert or enrich a discovery candidate by dedupe_key. Returns (id, inserted)."""
+    dedupe_key = str(data.get('dedupe_key') or '').strip()
+    source_type = str(data.get('source_type') or '').strip()
+    category_bucket = str(data.get('category_bucket') or '').strip()
+    title = ' '.join(str(data.get('title') or '').split()).strip()
+    if not dedupe_key or not title:
+        raise ValueError('discovery candidate 缺少 dedupe_key 或 title')
+    if source_type not in VALID_DISCOVERY_SOURCE_TYPES:
+        raise ValueError(f'无效的 source_type: {source_type}')
+    if category_bucket not in VALID_DISCOVERY_CATEGORIES:
+        raise ValueError(f'无效的 category_bucket: {category_bucket}')
+    now = str(data.get('captured_at') or utc_now())
+    raw_json = data.get('raw_payload_json')
+    if isinstance(raw_json, (dict, list)):
+        raw_json = json.dumps(raw_json, ensure_ascii=False)
+    with conn if commit else nullcontext():
+        existing = conn.execute(
+            'SELECT id, status, raw_payload_json FROM discovery_candidates WHERE dedupe_key = ?',
+            (dedupe_key,),
+        ).fetchone()
+        if existing is not None:
+            cid = int(existing['id'])
+            merged_raw = _merge_discovery_raw_payload(existing['raw_payload_json'], raw_json)
+            if preserve_existing_listing:
+                conn.execute(
+                    """UPDATE discovery_candidates SET
+                        source_url = COALESCE(source_url, ?),
+                        title = COALESCE(NULLIF(title, ''), ?),
+                        thumbnail_url = COALESCE(thumbnail_url, ?),
+                        observed_price_local = COALESCE(observed_price_local, ?),
+                        observed_currency = COALESCE(observed_currency, ?),
+                        observed_sales_hint = COALESCE(observed_sales_hint, ?),
+                        rating_score = COALESCE(rating_score, ?),
+                        review_count = COALESCE(review_count, ?),
+                        is_local_seller_hint = COALESCE(is_local_seller_hint, ?),
+                        search_keyword = COALESCE(search_keyword, ?),
+                        shop_id = COALESCE(shop_id, ?),
+                        sales_count_est = COALESCE(sales_count_est, ?),
+                        recent_30d_reviews = COALESCE(?, recent_30d_reviews),
+                        latest_review_date = COALESCE(?, latest_review_date),
+                        raw_payload_json = ?
+                       WHERE id = ?""",
+                    (
+                        data.get('source_url'), title, data.get('thumbnail_url'),
+                        data.get('observed_price_local'), data.get('observed_currency'),
+                        data.get('observed_sales_hint'), data.get('rating_score'),
+                        data.get('review_count'), data.get('is_local_seller_hint'),
+                        data.get('search_keyword'), data.get('shop_id'), data.get('sales_count_est'),
+                        data.get('recent_30d_reviews'), data.get('latest_review_date'),
+                        merged_raw, cid,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """UPDATE discovery_candidates SET
+                        category_bucket = CASE WHEN status = 'new' THEN ? ELSE category_bucket END,
+                        source_url = COALESCE(?, source_url),
+                        thumbnail_url = COALESCE(?, thumbnail_url),
+                        observed_price_local = COALESCE(?, observed_price_local),
+                        observed_currency = COALESCE(?, observed_currency),
+                        observed_sales_hint = COALESCE(?, observed_sales_hint),
+                        rating_score = COALESCE(?, rating_score),
+                        review_count = COALESCE(?, review_count),
+                        is_local_seller_hint = COALESCE(?, is_local_seller_hint),
+                        search_keyword = COALESCE(?, search_keyword),
+                        shop_id = COALESCE(?, shop_id),
+                        sales_count_est = COALESCE(?, sales_count_est),
+                        recent_30d_reviews = COALESCE(?, recent_30d_reviews),
+                        latest_review_date = COALESCE(?, latest_review_date),
+                        raw_payload_json = ?
+                       WHERE id = ?""",
+                    (
+                        category_bucket, data.get('source_url'), data.get('thumbnail_url'),
+                        data.get('observed_price_local'), data.get('observed_currency'),
+                        data.get('observed_sales_hint'), data.get('rating_score'),
+                        data.get('review_count'), data.get('is_local_seller_hint'),
+                        data.get('search_keyword'), data.get('shop_id'), data.get('sales_count_est'),
+                        data.get('recent_30d_reviews'), data.get('latest_review_date'),
+                        merged_raw, cid,
+                    ),
+                )
+            return cid, False
+        cur = conn.execute(
+            """INSERT INTO discovery_candidates (
+                dedupe_key, source_type, category_bucket, source_url, title, thumbnail_url,
+                observed_price_local, observed_currency, observed_sales_hint, rating_score,
+                review_count, is_local_seller_hint, search_keyword, shop_id, sales_count_est,
+                recent_30d_reviews, latest_review_date, hard_filter_status, status, captured_at, raw_payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'new', ?, ?)""",
+            (
+                dedupe_key, source_type, category_bucket, data.get('source_url'), title,
+                data.get('thumbnail_url'), data.get('observed_price_local'),
+                data.get('observed_currency'), data.get('observed_sales_hint'),
+                data.get('rating_score'), data.get('review_count'),
+                data.get('is_local_seller_hint'), data.get('search_keyword'),
+                data.get('shop_id'), data.get('sales_count_est'),
+                data.get('recent_30d_reviews'), data.get('latest_review_date'),
+                now, raw_json,
+            ),
+        )
+        return int(cur.lastrowid), True
+
+
+def insert_discovery_reviews(
+    conn: sqlite3.Connection,
+    candidate_id: int,
+    reviews: list[dict[str, Any]],
+    *,
+    commit: bool = True,
+) -> tuple[int, int]:
+    """Insert deduplicated 1-3 star reviews for a candidate. Returns (inserted, deduped)."""
+    inserted = 0
+    deduped = 0
+    now = utc_now()
+    with conn if commit else nullcontext():
+        for rev in reviews:
+            if not isinstance(rev, dict):
+                continue
+            text = ' '.join(str(rev.get('review_text') or '').split()).strip()
+            if not text:
+                continue
+            raw_star = rev.get('star_rating')
+            if isinstance(raw_star, bool):
+                continue
+            try:
+                star = int(raw_star) if raw_star is not None else 0
+            except (TypeError, ValueError):
+                continue
+            if star < 1 or star > 3:
+                continue
+            r_date = str(rev.get('review_date') or '').strip() or None
+            r_lang = str(rev.get('review_lang') or '').strip() or None
+            r_hash = _norm_review_hash(star, text, r_date)
+            cur = conn.execute(
+                """INSERT INTO discovery_reviews (
+                    candidate_id, star_rating, review_text, review_lang, review_date, review_hash, captured_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(candidate_id, review_hash) DO NOTHING""",
+                (candidate_id, star, text[:2000], r_lang, r_date, r_hash, str(rev.get('captured_at') or now)),
+            )
+            if cur.rowcount:
+                inserted += 1
+            else:
+                deduped += 1
+    return inserted, deduped
+
+
+def list_discovery_candidates(
+    conn: sqlite3.Connection,
+    *,
+    status: str | None = None,
+    hard_filter_status: str | tuple[str, ...] | None = None,
+    source_type: str | None = None,
+    category_bucket: str | None = None,
+    unevaluated_only: bool = False,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if status:
+        clauses.append('c.status = ?')
+        params.append(status)
+    if hard_filter_status:
+        if isinstance(hard_filter_status, (tuple, list)):
+            placeholders = ', '.join('?' for _ in hard_filter_status)
+            clauses.append(f'c.hard_filter_status IN ({placeholders})')
+            params.extend(hard_filter_status)
+        else:
+            clauses.append('c.hard_filter_status = ?')
+            params.append(hard_filter_status)
+    if source_type:
+        clauses.append('c.source_type = ?')
+        params.append(source_type)
+    if category_bucket:
+        clauses.append('c.category_bucket = ?')
+        params.append(category_bucket)
+    if unevaluated_only:
+        clauses.append('e.id IS NULL')
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ''
+    sql = f"""
+        SELECT c.*, e.total_score AS eval_total_score, e.verdict AS eval_verdict, e.evaluated_at AS eval_at
+        FROM discovery_candidates c
+        LEFT JOIN discovery_evaluations e ON e.candidate_id = c.id
+        {where}
+        ORDER BY c.id ASC
+        LIMIT ?
+    """
+    params.append(int(limit))
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def get_discovery_candidate(conn: sqlite3.Connection, candidate_id: int) -> dict[str, Any] | None:
+    row = conn.execute('SELECT * FROM discovery_candidates WHERE id = ?', (int(candidate_id),)).fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    rev_rows = conn.execute(
+        'SELECT * FROM discovery_reviews WHERE candidate_id = ? ORDER BY star_rating ASC, id ASC',
+        (int(candidate_id),),
+    ).fetchall()
+    item['reviews'] = [dict(r) for r in rev_rows]
+    ev_row = conn.execute(
+        'SELECT * FROM discovery_evaluations WHERE candidate_id = ?',
+        (int(candidate_id),),
+    ).fetchone()
+    item['evaluation'] = dict(ev_row) if ev_row is not None else None
+    return item
+
+
+def update_discovery_filter(
+    conn: sqlite3.Connection,
+    candidate_id: int,
+    *,
+    hard_filter_status: str,
+    hard_filter_reason: str | None,
+    max_cost_cny_60g: float | None,
+    max_cost_cny_100g: float | None,
+    max_cost_cny_150g: float | None,
+    status: str,
+    raw_payload_json: str | None = None,
+    commit: bool = True,
+) -> None:
+    if hard_filter_status not in VALID_DISCOVERY_FILTER_STATUSES:
+        raise ValueError(f'无效的 hard_filter_status: {hard_filter_status}')
+    if status not in VALID_DISCOVERY_STATUSES:
+        raise ValueError(f'无效的 discovery status: {status}')
+    with conn if commit else nullcontext():
+        conn.execute(
+            """UPDATE discovery_candidates SET
+                hard_filter_status = ?, hard_filter_reason = ?,
+                max_cost_cny_60g = ?, max_cost_cny_100g = ?, max_cost_cny_150g = ?,
+                status = ?, raw_payload_json = COALESCE(?, raw_payload_json)
+               WHERE id = ?""",
+            (
+                hard_filter_status, hard_filter_reason,
+                max_cost_cny_60g, max_cost_cny_100g, max_cost_cny_150g,
+                status, raw_payload_json, int(candidate_id),
+            ),
+        )
+
+
+def upsert_discovery_evaluation(
+    conn: sqlite3.Connection,
+    candidate_id: int,
+    data: dict[str, Any],
+    *,
+    candidate_status: str,
+    commit: bool = True,
+) -> int:
+    now = str(data.get('evaluated_at') or utc_now())
+    with conn if commit else nullcontext():
+        conn.execute(
+            """INSERT INTO discovery_evaluations (
+                candidate_id, is_hypothesis, rubric_scores_json, total_score, verdict,
+                pain_points_json, upgrade_proposals_json, sourcing_1688_queries_json,
+                tiktok_hook_idea, evaluated_at
+            ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(candidate_id) DO UPDATE SET
+                is_hypothesis = 1,
+                rubric_scores_json = excluded.rubric_scores_json,
+                total_score = excluded.total_score,
+                verdict = excluded.verdict,
+                pain_points_json = excluded.pain_points_json,
+                upgrade_proposals_json = excluded.upgrade_proposals_json,
+                sourcing_1688_queries_json = excluded.sourcing_1688_queries_json,
+                tiktok_hook_idea = excluded.tiktok_hook_idea,
+                evaluated_at = excluded.evaluated_at""",
+            (
+                int(candidate_id),
+                json.dumps(data['rubric_scores'], ensure_ascii=False),
+                int(data['total_score']),
+                str(data['verdict']),
+                json.dumps(data.get('pain_points') or [], ensure_ascii=False),
+                json.dumps(data.get('upgrade_proposals') or [], ensure_ascii=False),
+                json.dumps(data.get('sourcing_1688_queries') or [], ensure_ascii=False),
+                str(data.get('tiktok_hook_idea') or ''),
+                now,
+            ),
+        )
+        conn.execute(
+            'UPDATE discovery_candidates SET status = ? WHERE id = ? AND promoted_sku_id IS NULL',
+            (candidate_status, int(candidate_id)),
+        )
+        row = conn.execute(
+            'SELECT id FROM discovery_evaluations WHERE candidate_id = ?', (int(candidate_id),)
+        ).fetchone()
+        return int(row['id'])
+
+
+def mark_discovery_promoted(
+    conn: sqlite3.Connection,
+    candidate_id: int,
+    sku_id: int,
+    *,
+    commit: bool = True,
+) -> None:
+    with conn if commit else nullcontext():
+        conn.execute(
+            "UPDATE discovery_candidates SET status = 'promoted', promoted_sku_id = ? WHERE id = ?",
+            (int(sku_id), int(candidate_id)),
+        )
+
+
+def get_discovery_funnel_stats(conn: sqlite3.Connection) -> dict[str, Any]:
+    total = int(conn.execute('SELECT COUNT(*) FROM discovery_candidates').fetchone()[0])
+    by_filter = {k: 0 for k in VALID_DISCOVERY_FILTER_STATUSES}
+    for r in conn.execute('SELECT hard_filter_status, COUNT(*) AS cnt FROM discovery_candidates GROUP BY hard_filter_status'):
+        if r['hard_filter_status'] in by_filter:
+            by_filter[r['hard_filter_status']] = int(r['cnt'])
+    by_status = {k: 0 for k in VALID_DISCOVERY_STATUSES}
+    for r in conn.execute('SELECT status, COUNT(*) AS cnt FROM discovery_candidates GROUP BY status'):
+        if r['status'] in by_status:
+            by_status[r['status']] = int(r['cnt'])
+    by_verdict = {k: 0 for k in VALID_DISCOVERY_VERDICTS}
+    for r in conn.execute('SELECT verdict, COUNT(*) AS cnt FROM discovery_evaluations GROUP BY verdict'):
+        if r['verdict'] in by_verdict:
+            by_verdict[r['verdict']] = int(r['cnt'])
+    reviews_total = int(conn.execute('SELECT COUNT(*) FROM discovery_reviews').fetchone()[0])
+    return {
+        'total_candidates': total,
+        'reviews_total': reviews_total,
+        'by_filter': by_filter,
+        'by_status': by_status,
+        'by_verdict': by_verdict,
+    }
+
+
+def delete_discovery_candidates_by_keyword(
+    conn: sqlite3.Connection,
+    search_keyword: str,
+    *,
+    source_type: str | None = None,
+    commit: bool = True,
+) -> dict[str, Any]:
+    """Safely delete unpromoted discovery candidates (and their reviews/evals) for a keyword."""
+    kw = ' '.join(str(search_keyword or '').split()).strip().lower()
+    if not kw:
+        raise ValueError('search_keyword 不能为空')
+    clauses = ['LOWER(TRIM(COALESCE(search_keyword, ""))) = ?']
+    params: list[Any] = [kw]
+    if source_type:
+        src = str(source_type).strip()
+        if src not in VALID_DISCOVERY_SOURCE_TYPES:
+            raise ValueError(f'无效的 source_type: {src}')
+        clauses.append('source_type = ?')
+        params.append(src)
+    where_sql = ' AND '.join(clauses)
+    rows = conn.execute(
+        f'SELECT id, status, promoted_sku_id FROM discovery_candidates WHERE {where_sql}',
+        params,
+    ).fetchall()
+    deletable_ids = [
+        int(r['id']) for r in rows
+        if r['status'] != 'promoted' and r['promoted_sku_id'] is None
+    ]
+    skipped_promoted = len(rows) - len(deletable_ids)
+    deleted_reviews = 0
+    if deletable_ids:
+        placeholders = ','.join('?' for _ in deletable_ids)
+        with conn if commit else nullcontext():
+            deleted_reviews = conn.execute(
+                f'DELETE FROM discovery_reviews WHERE candidate_id IN ({placeholders})',
+                deletable_ids,
+            ).rowcount
+            conn.execute(
+                f'DELETE FROM discovery_evaluations WHERE candidate_id IN ({placeholders})',
+                deletable_ids,
+            )
+            conn.execute(
+                f'DELETE FROM discovery_candidates WHERE id IN ({placeholders})',
+                deletable_ids,
+            )
+    return {
+        'search_keyword': kw,
+        'source_type': source_type,
+        'matched': len(rows),
+        'deleted_candidates': len(deletable_ids),
+        'deleted_reviews': int(deleted_reviews),
+        'skipped_promoted': skipped_promoted,
+    }
